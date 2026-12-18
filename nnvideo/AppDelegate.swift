@@ -15,4 +15,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         window.makeKeyAndVisible()
         return true
     }
+
+    /// 全局方向开关：全屏播放器要横屏、其它地方竖屏
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        return AppOrientation.current
+    }
 }

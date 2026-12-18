@@ -1,9 +1,9 @@
 import UIKit
 
-/// 屏幕方向控制（iOS 16+ 用 requestGeometryUpdate，旧系统回退）
+/// 屏幕方向控制（最低 iOS 26，直接用 scene 的几何更新）
 enum AppOrientation {
 
-    /// 全局方向策略：容器控制器据此声明支持的方向
+    /// 全局方向策略：AppDelegate / 容器控制器据此声明支持的方向
     static var forced: UIInterfaceOrientationMask?
 
     static var current: UIInterfaceOrientationMask { forced ?? .portrait }
@@ -31,20 +31,23 @@ private func refreshStack(_ vc: UIViewController) {
     if let presented = vc.presentedViewController { refreshStack(presented) }
 }
 
-/// 全屏播放容器：接管播放器视图、强制横屏、右上角常驻关闭按钮
+/// 全屏播放容器：接管播放器视图、横屏、右上角常驻关闭按钮
+/// 进出都用「从内嵌视频那块区域放大 / 收缩回去」的动画，而不是整页淡入淡出
 final class PlayerFullscreenController: UIViewController {
 
     private let player: PlayerViewController
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
+    private var playerCons: [NSLayoutConstraint] = []
 
     var onClose: ((PlayerViewController) -> Void)?
+    /// 内嵌视频在窗口里的矩形，放大动画的起点
+    var startFrame: CGRect = .zero
 
     init(player: PlayerViewController) {
         self.player = player
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
-        modalTransitionStyle = .crossDissolve
+        modalPresentationStyle = .overFullScreen
         modalPresentationCapturesStatusBarAppearance = true
     }
 
@@ -65,12 +68,13 @@ final class PlayerFullscreenController: UIViewController {
         if player.parent == nil { addChild(player) }
         player.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(player.view)
-        NSLayoutConstraint.activate([
+        playerCons = [
             player.view.topAnchor.constraint(equalTo: view.topAnchor),
             player.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             player.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             player.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
+        ]
+        NSLayoutConstraint.activate(playerCons)
         player.didMove(toParent: self)
         player.applyMode()
 
@@ -78,6 +82,7 @@ final class PlayerFullscreenController: UIViewController {
         closeBtn.tintColor = .white
         closeBtn.backgroundColor = UIColor(white: 0, alpha: 0.45)
         closeBtn.layer.cornerRadius = 20
+        closeBtn.alpha = 0
         closeBtn.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(closeBtn)
@@ -85,6 +90,7 @@ final class PlayerFullscreenController: UIViewController {
         hint.text = "点右上角 ✕ 退出全屏"
         hint.font = Theme.font(10.5)
         hint.textColor = UIColor(white: 1, alpha: 0.45)
+        hint.alpha = 0
         hint.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hint)
 
@@ -97,27 +103,83 @@ final class PlayerFullscreenController: UIViewController {
             hint.centerXAnchor.constraint(equalTo: closeBtn.centerXAnchor),
             hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4)
         ])
+    }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            UIView.animate(withDuration: 0.3) { self?.hint.alpha = 0 }
+    // MARK: 放大进入
+
+    /// 把播放器从内嵌矩形拉到全屏；动画结束后再转横屏
+    func zoomIn() {
+        view.layoutIfNeeded()
+        guard startFrame.width > 1, startFrame.height > 1 else {
+            closeBtn.alpha = 1
+            AppOrientation.lock(.landscape)
+            return
+        }
+        NSLayoutConstraint.deactivate(playerCons)
+        player.view.translatesAutoresizingMaskIntoConstraints = true
+        player.view.frame = startFrame
+        player.view.layer.cornerRadius = 10
+        player.view.layer.cornerCurve = .continuous
+        player.view.clipsToBounds = true
+        view.backgroundColor = UIColor.black.withAlphaComponent(0)
+
+        UIView.animate(withDuration: 0.34, delay: 0,
+                       usingSpringWithDamping: 0.9, initialSpringVelocity: 0.25,
+                       options: [.curveEaseOut]) {
+            self.view.backgroundColor = .black
+            self.player.view.frame = self.view.bounds
+            self.player.view.layer.cornerRadius = 0
+        } completion: { _ in
+            self.player.view.clipsToBounds = false
+            self.restorePlayerCons()
+            UIView.animate(withDuration: 0.18) {
+                self.closeBtn.alpha = 1
+            }
+            AppOrientation.lock(.landscape)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                AppOrientation.lock(.landscape)
+                self?.view.setNeedsLayout()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                UIView.animate(withDuration: 0.3) { self?.hint.alpha = 1 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                    UIView.animate(withDuration: 0.3) { self?.hint.alpha = 0 }
+                }
+            }
         }
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        AppOrientation.lock(.landscape)
+    private func restorePlayerCons() {
+        player.view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate(playerCons)
         view.setNeedsLayout()
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        // 布局完成后再说一次，iOS 16+ 的几何更新要求视图已在窗口里
-        AppOrientation.lock(.landscape)
-    }
+    // MARK: 收缩退出
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        AppOrientation.lock(.portrait)
+    /// 收回到目标矩形后回调（由详情页负责 remove / dismiss / 重新嵌回）
+    func zoomOut(to target: CGRect, done: @escaping () -> Void) {
+        view.layoutIfNeeded()
+        NSLayoutConstraint.deactivate(playerCons)
+        player.view.translatesAutoresizingMaskIntoConstraints = true
+        player.view.frame = view.bounds
+        player.view.layer.cornerRadius = 0
+        player.view.clipsToBounds = true
+
+        UIView.animate(withDuration: 0.1) {
+            self.closeBtn.alpha = 0
+            self.hint.alpha = 0
+        }
+
+        UIView.animate(withDuration: 0.3, delay: 0,
+                       usingSpringWithDamping: 0.95, initialSpringVelocity: 0.2,
+                       options: [.curveEaseInOut]) {
+            self.view.backgroundColor = UIColor.black.withAlphaComponent(0)
+            self.player.view.frame = target
+            self.player.view.layer.cornerRadius = 10
+        } completion: { _ in
+            done()
+        }
     }
 
     @objc private func closeTap() {

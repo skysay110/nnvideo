@@ -124,7 +124,7 @@ final class DetailViewController: UIViewController {
         playerHeightC = ph
 
         NSLayoutConstraint.activate([
-            playerBox.topAnchor.constraint(equalTo: view.topAnchor),
+            playerBox.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             playerBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             playerBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ph,
@@ -1079,23 +1079,31 @@ final class DetailViewController: UIViewController {
             host.requestClose()
             return
         }
+        // 记下内嵌视频当前的屏幕矩形，放大动画从这块区域长到全屏
+        let window = view.window
+        let startRect = p.view.convert(p.view.bounds, to: window)
         detachInline(p)
         p.mode = .fullscreen
         let host = PlayerFullscreenController(player: p)
+        host.startFrame = startRect
         host.onClose = { [weak self, weak host] player in
-            guard let self = self else { return }
-            AppOrientation.lock(.portrait)
-            if player.parent != nil {
-                player.willMove(toParent: nil)
-                player.removeFromParent()
-            }
-            host?.dismiss(animated: true) {
-                self.attachInline(player)
-                self.showPlayerBox(true)
+            guard let self = self, let host = host else { return }
+            // 收缩目标按当下的布局算（此刻还是横屏）
+            let box = self.playerBox.convert(self.playerBox.bounds, to: self.view.window)
+            host.zoomOut(to: box) {
+                if player.parent != nil {
+                    player.willMove(toParent: nil)
+                    player.removeFromParent()
+                }
+                host.dismiss(animated: false) {
+                    AppOrientation.lock(.portrait)
+                    self.attachInline(player)
+                    self.showPlayerBox(true)
+                }
             }
         }
-        present(host, animated: true) {
-            AppOrientation.lock(.landscape)
+        present(host, animated: false) {
+            host.zoomIn()
         }
     }
     /// 收起播放器
