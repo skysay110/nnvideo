@@ -37,7 +37,9 @@ enum AppOrientation {
 
 /// 让整条控制器链重新询问支持方向（含 tab/nav/模态）
 private func refreshStack(_ vc: UIViewController) {
-    vc.setNeedsUpdateOfSupportedInterfaceOrientations()
+    if #available(iOS 16.0, *) {
+        vc.setNeedsUpdateOfSupportedInterfaceOrientations()
+    }
     for child in vc.children { refreshStack(child) }
     if let presented = vc.presentedViewController { refreshStack(presented) }
 }
