@@ -15,6 +15,7 @@ struct RankItem {
 }
 
 /// 榜单页：电影榜 / 热剧榜 / 综艺榜 / 动漫榜 / 短剧榜，按站内热度排序
+/// 每个榜是独立的横向分页，和首页一样：跟手滑、切回来不重新请求
 final class RankViewController: UIViewController {
 
     private let aurora = AuroraBackground()
@@ -23,34 +24,15 @@ final class RankViewController: UIViewController {
     private let modeBox = UIView()
     private let verticalTag = UILabel()
     private let horizontalTag = UILabel()
-    private let table = UITableView(frame: .zero, style: .plain)
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let pager = UIScrollView()
 
     private var plan: [(String, String)] = [("电影榜", "1"), ("热剧榜", "2"), ("综艺榜", "3"),
                                             ("动漫榜", "4"), ("短剧榜", "5")]
+    private var pages: [Int: RankPage] = [:]
     private var typeIndex = 0
     private var landscape = false
-    private var items: [RankItem] = []
-    private var page = 1
-    private var loading = false
-    private var hasMore = true
-    private var token = 0
-    private var started = false
-
-    /// 每个榜各自记住已加载的内容和滚动位置，切回来直接还原，不再重新请求
-    private struct TabState {
-        var items: [RankItem] = []
-        var page = 1
-        var hasMore = true
-        var loaded = false
-        var offset: CGFloat = 0
-    }
-    private var states: [String: TabState] = [:]
-
-    private var currentKey: String {
-        guard !plan.isEmpty else { return "1" }
-        return plan[min(typeIndex, plan.count - 1)].1
-    }
+    private var lastWidth: CGFloat = 0
+    private var programmatic = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -63,8 +45,19 @@ final class RankViewController: UIViewController {
 
     override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let w = pager.bounds.width
+        guard w > 1 else { return }
+        layoutPages(width: w)
+        if abs(w - lastWidth) > 0.5 {
+            lastWidth = w
+            pager.setContentOffset(CGPoint(x: CGFloat(typeIndex) * w, y: 0), animated: false)
+        }
+    }
+
     @objc private func onScrollTop() {
-        table.setContentOffset(CGPoint(x: 0, y: 0), animated: true)
+        pages[typeIndex]?.scrollToTop()
     }
 
     private func build() {
@@ -75,12 +68,7 @@ final class RankViewController: UIViewController {
         view.addSubview(catBar)
         catBar.setItems(plan.map { $0.0 }, selected: 0)
         catBar.onSelect = { [weak self] idx in
-            guard let self = self, idx >= 0, idx < self.plan.count else { return }
-            if idx != self.typeIndex {
-                self.saveTab(self.currentKey)
-                self.typeIndex = idx
-            }
-            self.showTab()
+            self?.selectTab(idx)
         }
 
         note.text = "根据当前热度整理 不定时更新"
@@ -109,29 +97,16 @@ final class RankViewController: UIViewController {
         }
         paintMode()
 
-        table.backgroundColor = .clear
-        table.separatorStyle = .none
-        table.showsVerticalScrollIndicator = false
-        table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 128, right: 0)
-        table.dataSource = self
-        table.delegate = self
-        table.rowHeight = RankCardCell.rowHeight(landscape: false)
-        table.estimatedRowHeight = 196
-        table.register(RankCardCell.self, forCellReuseIdentifier: RankCardCell.reuseID)
-        table.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(table)
-
-        // 左右滑动切榜，和首页一样
-        for dir in [UISwipeGestureRecognizer.Direction.left, .right] {
-            let g = UISwipeGestureRecognizer(target: self, action: #selector(swipeTab(_:)))
-            g.direction = dir
-            table.addGestureRecognizer(g)
-        }
-
-        spinner.color = UIColor(white: 1, alpha: 0.6)
-        spinner.hidesWhenStopped = true
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(spinner)
+        pager.isPagingEnabled = true
+        pager.showsHorizontalScrollIndicator = false
+        pager.showsVerticalScrollIndicator = false
+        pager.alwaysBounceHorizontal = true
+        pager.alwaysBounceVertical = false
+        pager.contentInsetAdjustmentBehavior = .never
+        pager.clipsToBounds = true
+        pager.delegate = self
+        pager.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(pager)
 
         NSLayoutConstraint.activate([
             aurora.topAnchor.constraint(equalTo: view.topAnchor),
@@ -164,32 +139,76 @@ final class RankViewController: UIViewController {
 
             note.trailingAnchor.constraint(lessThanOrEqualTo: modeBox.leadingAnchor, constant: -8),
 
-            table.topAnchor.constraint(equalTo: note.bottomAnchor, constant: 12),
-            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            table.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            spinner.topAnchor.constraint(equalTo: table.topAnchor, constant: 40)
+            pager.topAnchor.constraint(equalTo: note.bottomAnchor, constant: 12),
+            pager.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            pager.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            pager.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        showTab()
+        _ = ensurePage(0)
+        pages[0]?.start()
     }
 
-    @objc private func swipeTab(_ g: UISwipeGestureRecognizer) {
-        let step = g.direction == .left ? 1 : -1
-        let next = typeIndex + step
-        guard next >= 0, next < plan.count else { return }
-        saveTab(currentKey)
-        typeIndex = next
-        catBar.select(next)
-        showTab()
-        // 轻微滑入，提示已经切榜
-        table.transform = CGAffineTransform(translationX: CGFloat(step) * 46, y: 0)
-        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
-            self.table.transform = .identity
+    // MARK: - 分页
+
+    private func layoutPages(width: CGFloat) {
+        guard width > 1 else { return }
+        pager.contentSize = CGSize(width: width * CGFloat(max(1, plan.count)), height: pager.bounds.height)
+        for (i, page) in pages {
+            page.frame = CGRect(x: CGFloat(i) * width, y: 0, width: width, height: pager.bounds.height)
         }
     }
+
+    @discardableResult
+    private func ensurePage(_ index: Int) -> RankPage? {
+        guard index >= 0, index < plan.count else { return nil }
+        if let p = pages[index] { return p }
+
+        let page = RankPage(typeId: plan[index].1)
+        page.isLandscape = landscape
+        page.onOpen = { [weak self] item in
+            guard let self = self else { return }
+            let vc = DetailViewController(vodId: item.id, fallbackName: item.name, fallbackPic: item.pic)
+            self.navigationController?.pushViewController(vc, animated: true)
+        }
+        page.translatesAutoresizingMaskIntoConstraints = true
+        page.frame = CGRect(x: CGFloat(index) * pager.bounds.width, y: 0,
+                            width: pager.bounds.width, height: pager.bounds.height)
+        page.autoresizingMask = []
+        pager.addSubview(page)
+        pages[index] = page
+        layoutPages(width: pager.bounds.width)
+        return page
+    }
+
+    private func selectTab(_ index: Int) {
+        guard index >= 0, index < plan.count else { return }
+        typeIndex = index
+        catBar.select(index)
+        ensurePage(index)?.start()
+        let w = pager.bounds.width
+        guard w > 1 else { return }
+        programmatic = true
+        pager.setContentOffset(CGPoint(x: CGFloat(index) * w, y: 0), animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.programmatic = false
+            self?.syncFromPager()
+        }
+    }
+
+    private func syncFromPager() {
+        let w = pager.bounds.width
+        guard w > 1, !plan.isEmpty else { return }
+        let idx = Int(round(pager.contentOffset.x / w))
+        guard idx >= 0, idx < plan.count else { return }
+        if idx != typeIndex {
+            typeIndex = idx
+            ensurePage(idx)?.start()
+        }
+        catBar.select(idx)
+    }
+
+    // MARK: - 竖图 / 横图
 
     private func paintMode() {
         for (tag, on) in [(verticalTag, !landscape), (horizontalTag, landscape)] {
@@ -204,8 +223,7 @@ final class RankViewController: UIViewController {
         guard want != landscape else { return }
         landscape = want
         paintMode()
-        table.rowHeight = RankCardCell.rowHeight(landscape: want)
-        table.reloadData()
+        for (_, page) in pages { page.isLandscape = want }
     }
 
     /// 榜单分类跟着 /types 走，和首页分类条保持一致
@@ -221,45 +239,117 @@ final class RankViewController: UIViewController {
             }
             guard list.count > 1 else { return }
             self.plan = list
-            self.states.removeAll()
-            self.typeIndex = min(self.typeIndex, list.count - 1)
-            self.catBar.setItems(list.map { $0.0 }, selected: self.typeIndex)
-            self.showTab()
+            for (_, page) in self.pages { page.removeFromSuperview() }
+            self.pages.removeAll()
+            self.typeIndex = 0
+            self.catBar.setItems(list.map { $0.0 }, selected: 0)
+            self.pager.setContentOffset(.zero, animated: false)
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+            self.ensurePage(0)?.start()
+        }
+    }
+}
+
+// MARK: - 分页手势
+
+extension RankViewController: UIScrollViewDelegate {
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === pager, !programmatic else { return }
+        let w = pager.bounds.width
+        guard w > 1, !plan.isEmpty else { return }
+        let idx = Int(round(pager.contentOffset.x / w))
+        if idx >= 0, idx < plan.count {
+            ensurePage(idx)?.start()
+            if catBar.selectedIndex != idx {
+                typeIndex = idx
+                catBar.select(idx)
+            }
         }
     }
 
-    /// 记下当前榜的内容和位置
-    private func saveTab(_ key: String) {
-        states[key] = TabState(items: items, page: page, hasMore: hasMore,
-                               loaded: started, offset: table.contentOffset.y)
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === pager else { return }
+        syncFromPager()
     }
 
-    /// 切到当前 tab：有缓存就还原，没有才请求
-    private func showTab() {
-        let key = currentKey
-        if let st = states[key], st.loaded {
-            token += 1
-            loading = false
-            items = st.items
-            page = st.page
-            hasMore = st.hasMore
-            started = true
-            spinner.stopAnimating()
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === pager else { return }
+        programmatic = false
+        syncFromPager()
+    }
+}
+
+// MARK: - 单个榜的分页内容
+
+/// 一个榜 = 一个表格，自己的数据、页码、滚动位置都自己留着
+final class RankPage: UIView, UITableViewDataSource, UITableViewDelegate {
+
+    private let table = UITableView(frame: .zero, style: .plain)
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let typeId: String
+    private var items: [RankItem] = []
+    private var page = 1
+    private var loading = false
+    private var hasMore = true
+    private var token = 0
+    private var loaded = false
+
+    var onOpen: ((RankItem) -> Void)?
+
+    init(typeId: String) {
+        self.typeId = typeId
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
+        table.showsVerticalScrollIndicator = false
+        table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 128, right: 0)
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = RankCardCell.rowHeight(landscape: false)
+        table.estimatedRowHeight = 196
+        table.register(RankCardCell.self, forCellReuseIdentifier: RankCardCell.reuseID)
+        table.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(table)
+
+        spinner.color = UIColor(white: 1, alpha: 0.6)
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+
+        NSLayoutConstraint.activate([
+            table.topAnchor.constraint(equalTo: topAnchor),
+            table.leadingAnchor.constraint(equalTo: leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            spinner.topAnchor.constraint(equalTo: topAnchor, constant: 46)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    var isLandscape = false {
+        didSet {
+            table.rowHeight = RankCardCell.rowHeight(landscape: isLandscape)
             table.reloadData()
-            table.layoutIfNeeded()
-            let minY = -table.adjustedContentInset.top
-            let maxY = max(minY, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
-            table.setContentOffset(CGPoint(x: 0, y: min(max(st.offset, minY), maxY)), animated: false)
-            return
         }
-        token += 1
-        page = 1
-        loading = false
-        hasMore = true
-        items.removeAll()
-        table.reloadData()
-        table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
+    }
+
+    /// 第一次露出时才请求，来回切不会重拉
+    func start() {
+        guard !loaded, !loading else { return }
         loadPage()
+    }
+
+    func scrollToTop() {
+        table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: true)
     }
 
     private func loadPage() {
@@ -268,9 +358,8 @@ final class RankViewController: UIViewController {
         token += 1
         let my = token
         let current = page
-        let tid = plan[min(typeIndex, plan.count - 1)].1
         spinner.startAnimating()
-        let path = "/rank?order=day&type_id=\(Query.encode(tid))&page=\(current)"
+        let path = "/rank?order=day&type_id=\(Query.encode(typeId))&page=\(current)"
         API.shared.get(path) { [weak self] obj in
             guard let self = self, my == self.token else { return }
             self.loading = false
@@ -301,15 +390,12 @@ final class RankViewController: UIViewController {
             }
             self.page = current + 1
             self.hasMore = list.count >= 15
-            self.started = true
+            self.loaded = true
             self.table.reloadData()
-            // 请求回来立刻写进缓存，切走再切回来直接还原，不再重新拉
-            self.saveTab(tid)
         }
     }
-}
 
-extension RankViewController: UITableViewDataSource, UITableViewDelegate {
+    // MARK: 表格
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         return items.count
@@ -317,19 +403,17 @@ extension RankViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: RankCardCell.reuseID, for: indexPath) as! RankCardCell
-        cell.bind(items[indexPath.row], rank: indexPath.row + 1, landscape: landscape)
+        cell.bind(items[indexPath.row], rank: indexPath.row + 1, landscape: isLandscape)
         return cell
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        return RankCardCell.rowHeight(landscape: landscape)
+        return RankCardCell.rowHeight(landscape: isLandscape)
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let item = items[indexPath.row]
-        let vc = DetailViewController(vodId: item.id, fallbackName: item.name, fallbackPic: item.pic)
-        navigationController?.pushViewController(vc, animated: true)
+        onOpen?(items[indexPath.row])
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

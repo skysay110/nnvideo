@@ -666,6 +666,25 @@ final class DetailViewController: UIViewController {
         return row
     }
 
+    /// 下载当前这一集到本地（我的 → 我的下载 里能看）
+    private func startDownload() {
+        guard sourceIndex < sources.count else {
+            flashTip("还没选好线路，先播一下再下载")
+            return
+        }
+        let src = sources[sourceIndex]
+        guard !src.episodes.isEmpty else {
+            flashTip("这一集没有可下载的地址")
+            return
+        }
+        let ep = src.episodes[min(max(0, selectedEpisode), src.episodes.count - 1)]
+        DownloadManager.shared.start(vodId: vodId, vodName: fallbackName,
+                                     playerId: src.playerId, epUrl: ep.url,
+                                     episode: ep.name) { [weak self] _, msg in
+            self?.flashTip(msg)
+        }
+    }
+
     private func handleFunction(_ idx: Int) {
         switch idx {
         case 0:
@@ -676,7 +695,7 @@ final class DetailViewController: UIViewController {
             UserDefaults.standard.set(on, forKey: key)
             flashTip(on ? "已收藏，在「我的」里能找到" : "已取消收藏")
         case 2:
-            flashTip("下载功能还在接，先用播放器缓存")
+            startDownload()
         case 3:
             flashTip("分享功能还没开放")
         default:

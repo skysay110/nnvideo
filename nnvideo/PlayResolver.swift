@@ -101,6 +101,8 @@ final class PlayResolver {
 
     static func isDirect(_ s: String) -> Bool {
         let lower = s.lowercased()
+        // 本地缓存的文件直接播
+        if lower.hasPrefix("file://") { return true }
         guard lower.hasPrefix("http") else { return false }
         return lower.contains(".m3u8") || lower.contains(".mp4")
     }
