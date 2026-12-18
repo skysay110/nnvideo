@@ -43,6 +43,7 @@ final class PlayerHost {
                 return
             }
             let vc = PlayerViewController(session: session, startAt: startAt)
+            vc.showsOwnClose = true
             vc.modalPresentationStyle = .fullScreen
             vc.modalTransitionStyle = .crossDissolve
             self.current = vc

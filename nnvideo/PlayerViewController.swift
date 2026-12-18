@@ -107,6 +107,8 @@ final class PlayerViewController: UIViewController {
 
     /// 播放器呈现形态：详情页内嵌 or 整屏
     var mode: Mode = .fullscreen
+    /// 整屏直接弹出（没有外层容器）时，自己显示左上角关闭键
+    var showsOwnClose = false
     /// 形态切换过程中不要触发自动暂停
     var isTransitioning = false
     private var topSafeC: NSLayoutConstraint?
@@ -146,7 +148,8 @@ final class PlayerViewController: UIViewController {
         bigPlayW?.constant = inline ? 52 : 76
         bigPlayH?.constant = inline ? 52 : 76
         // 关闭交给页面自己的返回键（内嵌）和外层容器的 ✕（全屏），这里全部让开，避免叠在同一个角
-        closeButton.isHidden = true
+        // 直接以整屏方式弹出来（比如从「我的下载」进来）没有外层容器，这时必须自己给一个关闭键
+        closeButton.isHidden = !showsOwnClose
         fsButton.isHidden = !inline
         titleLabel.isHidden = !inline
         subtitleLabel.isHidden = true

@@ -39,8 +39,9 @@ final class LoginViewController: UIViewController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         inner.addSubview(titleLabel)
 
-        style(userField, placeholder: "用户名 / 手机号")
-        style(passField, placeholder: "密码")
+        style(userField, placeholder: "手机号")
+        userField.keyboardType = .phonePad
+        style(passField, placeholder: "密码（至少 6 位）")
         passField.isSecureTextEntry = true
         passField.returnKeyType = .go
         passField.delegate = self
@@ -124,7 +125,7 @@ final class LoginViewController: UIViewController {
         } else {
             actionButton.setTitle("登录", for: .normal)
             actionButton.backgroundColor = Theme.accent
-            tipLabel.text = "用牛牛视频的账号登录，登录后才有账号线路"
+            tipLabel.text = "用牛牛视频的手机号和密码登录，密码会按接口要求加密后再发"
         }
     }
 
@@ -137,8 +138,12 @@ final class LoginViewController: UIViewController {
         }
         let user = (userField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pass = passField.text ?? ""
-        if user.isEmpty || pass.isEmpty {
-            tipLabel.text = "用户名和密码都要填"
+        if user.isEmpty {
+            tipLabel.text = "请输入手机号"
+            return
+        }
+        if pass.count < 6 {
+            tipLabel.text = "密码至少 6 位"
             return
         }
         view.endEditing(true)

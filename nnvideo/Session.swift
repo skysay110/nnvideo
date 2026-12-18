@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// 账号会话：登录后保存 token 与用户名，供全部接口带凭据
 enum Session {
@@ -34,11 +35,34 @@ enum Session {
         username = nil
     }
 
-    /// 登录：/login 返回明文 JSON（也可能被 AES 加密），两种都兼容
+    /// 接口要求的密码形式：MD5 大写十六进制
+    static func md5(_ text: String) -> String {
+        let digest = Insecure.MD5.hash(data: Data(text.utf8))
+        return digest.map { String(format: "%02X", $0) }.joined()
+    }
+
+    /// 登录：账号是手机号，密码要 MD5 后再发。
+    /// 服务端参数名不确定，先按 phone/pwd，失败再用 username/password 试一次
     static func login(user: String, pass: String, completion: @escaping (Bool, String) -> Void) {
-        let path = "/login?username=\(Query.encode(user))&password=\(Query.encode(pass))"
+        let phone = Query.encode(user.trimmingCharacters(in: .whitespacesAndNewlines))
+        let pwd = Query.encode(md5(pass))
+        attempt(pairs: [("phone", phone), ("pwd", pwd)], user: user, completion: { ok, msg in
+            if ok {
+                completion(true, msg)
+                return
+            }
+            Session.attempt(pairs: [("username", phone), ("password", pwd)], user: user) { ok2, msg2 in
+                completion(ok2, ok2 ? msg2 : (msg.isEmpty ? msg2 : msg))
+            }
+        })
+    }
+
+    private static func attempt(pairs: [(String, String)], user: String,
+                                completion: @escaping (Bool, String) -> Void) {
+        let query = pairs.map { "\($0.0)=\($0.1)" }.joined(separator: "&")
+        let path = "/login?" + query
         guard let url = URL(string: Log.apiBase + path) else {
-            completion(false, "用户名或密码格式不对")
+            completion(false, "账号格式不对")
             return
         }
         var req = URLRequest(url: url)
@@ -66,7 +90,7 @@ enum Session {
                 json = o
             }
             guard let obj = json else {
-                done(false, "登录返回看不懂，换个账号再试")
+                done(false, "登录返回看不懂，稍后再试")
                 return
             }
 
@@ -75,8 +99,8 @@ enum Session {
 
             var token = API.text(obj["token"])
             if token.isEmpty { token = API.text(obj["access_token"]) }
-            if token.isEmpty, let d = obj["data"] as? [String: Any] {
-                token = API.text(d["token"])
+            if let d = obj["data"] as? [String: Any] {
+                if token.isEmpty { token = API.text(d["token"]) }
                 if token.isEmpty { token = API.text(d["access_token"]) }
             }
 
