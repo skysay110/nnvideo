@@ -120,7 +120,7 @@ final class MainViewController: UIViewController {
             headerGrad.topAnchor.constraint(equalTo: view.topAnchor),
             headerGrad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerGrad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            headerGrad.heightAnchor.constraint(equalTo: g.topAnchor, constant: 120),
+            headerGrad.bottomAnchor.constraint(equalTo: g.topAnchor, constant: 120),
 
             brandLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
             brandLabel.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
