@@ -1088,7 +1088,6 @@ final class DetailViewController: UIViewController {
                     player.removeFromParent()
                 }
                 host.dismiss(animated: false) {
-                    AppOrientation.lock(.portrait)
                     self.attachInline(player)
                     self.showPlayerBox(true)
                 }
