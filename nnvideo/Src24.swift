@@ -8,6 +8,7 @@ final class Src24 {
 
     private var cfgURL: String?
     private var apiKey: String?
+    private var lastError: String?
     private var ready = false
     private var isLoading = false
     private var waiting: [(Bool) -> Void] = []
@@ -49,7 +50,7 @@ final class Src24 {
             self.call(base: base, apiKey: key, action: "cache",
                       body: ["episode": token]) { obj in
                 guard let obj = obj else {
-                    done(nil, "缓存线路请求失败")
+                    done(nil, self.lastError ?? "缓存线路请求失败")
                     return
                 }
                 guard API.text(obj["code"]) == "0",
@@ -170,6 +171,12 @@ final class Src24 {
         req.httpMethod = "POST"
         req.timeoutInterval = 15
         for (k, v) in Session.commonHeaders() { req.setValue(v, forHTTPHeaderField: k) }
+        // 缓存服务除公共头外还校验这几项（与安卓端一致）
+        req.setValue("1", forHTTPHeaderField: "y")
+        req.setValue("com.sexy.goddess", forHTTPHeaderField: "packageName")
+        req.setValue("1.7.0", forHTTPHeaderField: "version")
+        req.setValue(Session.deviceId, forHTTPHeaderField: "deviceCode")
+        req.setValue("iPhone", forHTTPHeaderField: "modelName")
         if let t = Session.token {
             req.setValue(t, forHTTPHeaderField: "t")
             req.setValue(t, forHTTPHeaderField: "token")
@@ -188,10 +195,12 @@ final class Src24 {
                   let tag = Data(base64Encoded: API.text(obj["tag"])),
                   let rnonce = Data(base64Encoded: API.text(obj["nonce"])) else {
                 Log.write("src24 http fail status=\(status) err=\(err?.localizedDescription ?? "-")")
+                self.lastError = status > 0 ? "缓存线路请求失败(\(status))" : "缓存线路网络错误"
                 done(nil)
                 return
             }
-            let rts = API.text(obj["ts"])
+            // ts 可能是浮点数，必须按整数格式化，否则 AAD 不一致解不开
+            let rts = (obj["ts"] as? NSNumber)?.int64Value ?? 0
             let reqNonce = API.text(obj["request_nonce"]).isEmpty ? nonce : API.text(obj["request_nonce"])
             let raad = "play-cache-v1\nresponse\nPOST\n\(reqNonce)\n\(rts)\n\(API.text(obj["nonce"]))\n\(status)"
             do {
@@ -203,6 +212,7 @@ final class Src24 {
                 done(parsed)
             } catch {
                 Log.write("src24 open fail \(error.localizedDescription)")
+                self.lastError = "缓存线路解密失败"
                 done(nil)
             }
         }.resume()
