@@ -3,15 +3,24 @@ import UIKit
 /// 屏幕方向控制（iOS 16+ 用 requestGeometryUpdate，旧系统回退）
 enum AppOrientation {
 
+    /// 全局方向策略：容器控制器据此声明支持的方向
+    static var forced: UIInterfaceOrientationMask?
+
+    static var current: UIInterfaceOrientationMask { forced ?? .portrait }
+
     static func lock(_ mask: UIInterfaceOrientationMask) {
+        forced = mask
         if #available(iOS 16.0, *) {
             guard let scene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive })
                 ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
             else { return }
-            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            let root = scene.keyWindow?.rootViewController
+            root?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
+                Log.write("rotate fail \(err)")
+            }
         } else {
             let value: Int
             switch mask {
@@ -115,4 +124,10 @@ final class PlayerFullscreenController: UIViewController {
     func requestClose() {
         onClose?(player)
     }
+}
+
+/// 导航控制器：把方向决定权交给 AppOrientation（详情页竖屏、全屏播放横屏）
+final class AppNavController: UINavigationController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return AppOrientation.current }
+    override var shouldAutorotate: Bool { return true }
 }

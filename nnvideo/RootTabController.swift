@@ -30,7 +30,7 @@ final class RootTabController: UITabBarController {
 
         var stack: [UIViewController] = []
         for (i, cfg) in configs.enumerated() {
-            let nav = UINavigationController(rootViewController: cfg.0)
+            let nav = AppNavController(rootViewController: cfg.0)
             nav.setNavigationBarHidden(true, animated: false)
             // 隐藏导航栏后系统会关掉边缘返回手势，这里打开
             nav.interactivePopGestureRecognizer?.isEnabled = true
@@ -46,6 +46,9 @@ final class RootTabController: UITabBarController {
         viewControllers = stack
         selectedIndex = 0
     }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return AppOrientation.current }
+    override var shouldAutorotate: Bool { return true }
 }
 
 extension RootTabController: UITabBarControllerDelegate {
