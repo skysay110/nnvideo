@@ -1,11 +1,14 @@
 import UIKit
 
-/// 根容器：首页 / 榜单 / 历史 + 悬浮液态玻璃 TabBar
+/// 根容器：首页 / 榜单 / 历史 + 悬浮液态玻璃 TabBar（选中胶囊会滑动过去）
 final class RootTabController: UIViewController {
 
     private var navs: [UINavigationController] = []
     private let tabGlass = GlassView(tone: .regular, radius: 32)
+    private let capsule = TabCapsule()
     private var items: [TabItem] = []
+    private var capsuleCenters: [NSLayoutConstraint] = []
+    private var activeCenter: NSLayoutConstraint?
     private var current = 0
 
     override func viewDidLoad() {
@@ -60,7 +63,11 @@ final class RootTabController: UIViewController {
             row.addArrangedSubview(item)
             items.append(item)
         }
-        items.first?.isSelected = true
+
+        // 滑块胶囊：放在行下面，随选中项滑动
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        capsule.isUserInteractionEnabled = false
+        tabGlass.content.insertSubview(capsule, belowSubview: row)
 
         NSLayoutConstraint.activate([
             tabGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 26),
@@ -71,27 +78,149 @@ final class RootTabController: UIViewController {
             row.topAnchor.constraint(equalTo: tabGlass.content.topAnchor),
             row.leadingAnchor.constraint(equalTo: tabGlass.content.leadingAnchor, constant: 6),
             row.trailingAnchor.constraint(equalTo: tabGlass.content.trailingAnchor, constant: -6),
-            row.bottomAnchor.constraint(equalTo: tabGlass.content.bottomAnchor)
+            row.bottomAnchor.constraint(equalTo: tabGlass.content.bottomAnchor),
+
+            capsule.centerYAnchor.constraint(equalTo: tabGlass.content.centerYAnchor),
+            capsule.heightAnchor.constraint(equalToConstant: 50),
+            capsule.widthAnchor.constraint(equalTo: items[0].widthAnchor, constant: -12)
         ])
+
+        for item in items {
+            capsuleCenters.append(capsule.centerXAnchor.constraint(equalTo: item.centerXAnchor))
+        }
+        activeCenter = capsuleCenters[0]
+        activeCenter?.isActive = true
+
+        items.first?.isSelected = true
+        capsule.setHighlighted(true, animated: false)
     }
 
     @objc private func tabTap(_ sender: TabItem) {
         let index = sender.tag
         guard index != current, navs.indices.contains(index) else { return }
-        navs[current].view.isHidden = true
-        navs[index].view.isHidden = false
+
+        // 切换内容（淡入，避免硬切）
+        let from = navs[current].view
+        let to = navs[index].view
+        to.isHidden = false
+        to.alpha = 0
+        from.alpha = 1
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+            to.alpha = 1
+            from.alpha = 0
+        } completion: { _ in
+            from.isHidden = true
+            from.alpha = 1
+        }
+
         current = index
         for item in items {
             item.isSelected = (item.tag == index)
         }
+        moveCapsule(to: index, animated: true)
         setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private func moveCapsule(to index: Int, animated: Bool) {
+        guard capsuleCenters.indices.contains(index) else { return }
+        let target = capsuleCenters[index]
+        guard target !== activeCenter else { return }
+        activeCenter?.isActive = false
+        target.isActive = true
+        activeCenter = target
+
+        if animated {
+            UIView.animate(withDuration: 0.46, delay: 0,
+                           usingSpringWithDamping: 0.74, initialSpringVelocity: 0.85,
+                           options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.tabGlass.content.layoutIfNeeded()
+            }
+            capsule.pop()
+        } else {
+            tabGlass.content.layoutIfNeeded()
+        }
     }
 }
 
-/// 底部一个 Tab：图标 + 文字 + 选中光斑
+/// 选中项下面那块会滑动的玻璃胶囊
+private final class TabCapsule: UIView {
+
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialLight))
+    private let sheen = CAGradientLayer()
+    private let glow = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        layer.cornerRadius = 25
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = true
+        layer.borderWidth = 0.9
+        layer.borderColor = UIColor(white: 1, alpha: 0.34).cgColor
+        alpha = 0
+
+        blur.isUserInteractionEnabled = false
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blur)
+
+        sheen.colors = [UIColor(white: 1, alpha: 0.26).cgColor,
+                        UIColor(white: 1, alpha: 0.02).cgColor]
+        sheen.startPoint = CGPoint(x: 0.5, y: 0)
+        sheen.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.addSublayer(sheen)
+
+        glow.type = .radial
+        glow.colors = [UIColor(red: 1.0, green: 0.28, blue: 0.48, alpha: 0.22).cgColor,
+                       UIColor(red: 1.0, green: 0.28, blue: 0.48, alpha: 0).cgColor]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1.1, y: 1.1)
+        layer.addSublayer(glow)
+
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: topAnchor),
+            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blur.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sheen.frame = bounds
+        glow.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// 第一次出现时淡入，之后每次切换轻微回弹
+    func setHighlighted(_ on: Bool, animated: Bool) {
+        if !animated {
+            alpha = on ? 1 : 0
+            return
+        }
+        if on && alpha < 1 {
+            UIView.animate(withDuration: 0.26) { self.alpha = 1 }
+        }
+    }
+
+    func pop() {
+        transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        UIView.animate(withDuration: 0.5, delay: 0,
+                       usingSpringWithDamping: 0.6, initialSpringVelocity: 0.8,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = .identity
+        }
+    }
+}
+
+/// 底部一个 Tab：图标 + 文字（选中状态只改颜色，胶囊由容器统一绘制）
 private final class TabItem: UIControl {
 
-    private let pill = UIView()
     private let icon = UIImageView()
     private let label = UILabel()
     private let symbolName: String
@@ -103,13 +232,6 @@ private final class TabItem: UIControl {
     init(icon symbol: String, title: String) {
         self.symbolName = symbol
         super.init(frame: .zero)
-
-        pill.backgroundColor = .clear
-        pill.layer.cornerRadius = 20
-        pill.layer.cornerCurve = .continuous
-        pill.isUserInteractionEnabled = false
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(pill)
 
         icon.image = UIImage(systemName: symbol)
         icon.contentMode = .scaleAspectFit
@@ -123,13 +245,8 @@ private final class TabItem: UIControl {
         addSubview(label)
 
         NSLayoutConstraint.activate([
-            pill.centerXAnchor.constraint(equalTo: centerXAnchor),
-            pill.centerYAnchor.constraint(equalTo: centerYAnchor),
-            pill.widthAnchor.constraint(equalTo: widthAnchor, constant: -10),
-            pill.heightAnchor.constraint(equalToConstant: 46),
-
             icon.centerXAnchor.constraint(equalTo: centerXAnchor),
-            icon.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            icon.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             icon.widthAnchor.constraint(equalToConstant: 21),
             icon.heightAnchor.constraint(equalToConstant: 21),
 
@@ -150,15 +267,10 @@ private final class TabItem: UIControl {
             icon.tintColor = .white
             label.textColor = .white
             label.font = Theme.font(10, .semibold)
-            pill.backgroundColor = UIColor(red: 1.0, green: 0.20, blue: 0.40, alpha: 0.22)
-            pill.layer.borderWidth = 0.8
-            pill.layer.borderColor = UIColor(red: 1.0, green: 0.45, blue: 0.60, alpha: 0.45).cgColor
         } else {
-            icon.tintColor = UIColor(white: 1, alpha: 0.55)
-            label.textColor = UIColor(white: 1, alpha: 0.55)
+            icon.tintColor = UIColor(white: 1, alpha: 0.52)
+            label.textColor = UIColor(white: 1, alpha: 0.52)
             label.font = Theme.font(10, .medium)
-            pill.backgroundColor = .clear
-            pill.layer.borderWidth = 0
         }
     }
 }

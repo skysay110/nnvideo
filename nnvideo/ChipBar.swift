@@ -106,17 +106,25 @@ final class ChipBar: UIView {
     }
 }
 
-private final class ChipPill: UIButton {
+private final class ChipPill: UIControl {
 
     private let grad = CAGradientLayer()
     private let shine = CAGradientLayer()
+    private let label = UILabel()
     private let soft: Bool
+
+    /// 选中时轻微放大，像系统胶囊那样有反馈
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.16) {
+                self.alpha = self.isHighlighted ? 0.72 : 1
+            }
+        }
+    }
 
     init(title: String, soft: Bool) {
         self.soft = soft
         super.init(frame: .zero)
-        setTitle(title, for: .normal)
-        titleLabel?.font = Theme.font(soft ? 12 : 13, soft ? .medium : .semibold)
         layer.cornerCurve = .continuous
         grad.cornerCurve = .continuous
         shine.cornerCurve = .continuous
@@ -125,8 +133,25 @@ private final class ChipPill: UIButton {
         shine.endPoint = CGPoint(x: 0.5, y: 1)
         layer.addSublayer(grad)
         layer.addSublayer(shine)
-        contentEdgeInsets = UIEdgeInsets(top: 0, left: soft ? 13 : 16, bottom: 0, right: soft ? 13 : 16)
-        heightAnchor.constraint(equalToConstant: soft ? 30 : 34).isActive = true
+
+        label.text = title
+        label.font = Theme.font(soft ? 12 : 13, soft ? .medium : .semibold)
+        label.textAlignment = .center
+        label.isUserInteractionEnabled = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        let inset: CGFloat = soft ? 13 : 16
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: soft ? 30 : 34),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset)
+        ])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = title
         setOn(false)
     }
 
@@ -145,6 +170,8 @@ private final class ChipPill: UIButton {
         shine.cornerRadius = r
         layer.cornerRadius = r
         CATransaction.commit()
+        // 文字永远在最上层
+        bringSubviewToFront(label)
     }
 
     func setOn(_ value: Bool) {
@@ -154,26 +181,33 @@ private final class ChipPill: UIButton {
                                UIColor(red: 0.62, green: 0.35, blue: 1.0, alpha: 0.28).cgColor]
                 layer.borderWidth = 0.8
                 layer.borderColor = UIColor(red: 1.0, green: 0.45, blue: 0.60, alpha: 0.72).cgColor
-                setTitleColor(.white, for: .normal)
+                label.textColor = .white
+                label.font = Theme.font(12, .semibold)
                 layer.shadowOpacity = 0
             } else {
                 grad.colors = [UIColor(red: 1.0, green: 0.26, blue: 0.42, alpha: 1).cgColor,
                                UIColor(red: 0.86, green: 0.16, blue: 0.52, alpha: 1).cgColor]
                 layer.borderWidth = 0.8
                 layer.borderColor = UIColor(white: 1, alpha: 0.28).cgColor
-                setTitleColor(.white, for: .normal)
+                label.textColor = .white
+                label.font = Theme.font(13, .bold)
                 layer.shadowColor = UIColor(red: 1.0, green: 0.20, blue: 0.45, alpha: 1).cgColor
                 layer.shadowOpacity = 0.38
                 layer.shadowRadius = 10
                 layer.shadowOffset = CGSize(width: 0, height: 4)
             }
+            isAccessibilityElement = true
+            accessibilityTraits = [.button, .selected]
         } else {
             grad.colors = [UIColor(white: 1, alpha: soft ? 0.075 : 0.085).cgColor,
                            UIColor(white: 1, alpha: soft ? 0.045 : 0.055).cgColor]
             layer.borderWidth = 0.6
             layer.borderColor = UIColor(white: 1, alpha: soft ? 0.10 : 0.12).cgColor
-            setTitleColor(soft ? Theme.dim : UIColor(white: 1, alpha: 0.84), for: .normal)
+            label.textColor = soft ? Theme.dim : UIColor(white: 1, alpha: 0.84)
+            label.font = Theme.font(soft ? 12 : 13, soft ? .medium : .semibold)
             layer.shadowOpacity = 0
+            accessibilityTraits = .button
         }
+        alpha = 1
     }
 }
