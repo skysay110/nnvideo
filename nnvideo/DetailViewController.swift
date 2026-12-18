@@ -1005,17 +1005,8 @@ final class DetailViewController: UIViewController {
             guard let self = self else { return }
             self.switchToNextSource()
         }
-        p.onReadyOrientation = { [weak self] (player: PlayerViewController, landscape: Bool) -> Void in
-            guard let self = self else { return }
-            guard landscape, !self.didAutoFullscreen else { return }
-            guard player.mode == .inline, player.parent === self else { return }
-            self.didAutoFullscreen = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak player] in
-                guard let self = self, let player = player else { return }
-                guard player.mode == .inline, player.parent === self else { return }
-                self.toggleFullscreen(player)
-            }
-        }
+        // 横屏片不再自动全屏，等用户自己点
+        p.onReadyOrientation = nil
         inlinePlayer = p
         attachInline(p)
         showPlayerBox(true)
@@ -1067,8 +1058,19 @@ final class DetailViewController: UIViewController {
         playerVisible = show
         playerBox.isHidden = false
         let h = floor(view.bounds.width * 9 / 16)
-        playerHeightC?.constant = h
+        guard let c = playerHeightC, abs(c.constant - h) > 0.5 else { return }
+        c.constant = h
         UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 宽度变化（转屏 / 分屏）时保持 16:9，不再用一次性的 UIScreen 宽度
+        guard let c = playerHeightC else { return }
+        let h = floor(view.bounds.width * 9 / 16)
+        if abs(c.constant - h) > 0.5 {
+            c.constant = h
+        }
     }
 
     /// 内嵌 ↔ 全屏

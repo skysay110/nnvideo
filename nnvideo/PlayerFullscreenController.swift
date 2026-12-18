@@ -43,6 +43,8 @@ final class PlayerFullscreenController: UIViewController {
     var onClose: ((PlayerViewController) -> Void)?
     /// 内嵌视频在窗口里的矩形，放大动画的起点
     var startFrame: CGRect = .zero
+    /// 系统拒绝转屏时，自己把画面转 90°
+    private var fakeRotated = false
 
     init(player: PlayerViewController) {
         self.player = player
@@ -135,11 +137,7 @@ final class PlayerFullscreenController: UIViewController {
             UIView.animate(withDuration: 0.18) {
                 self.closeBtn.alpha = 1
             }
-            AppOrientation.lock(.landscape)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                AppOrientation.lock(.landscape)
-                self?.view.setNeedsLayout()
-            }
+            self.rotateToLandscape()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 UIView.animate(withDuration: 0.3) { self?.hint.alpha = 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
@@ -147,6 +145,39 @@ final class PlayerFullscreenController: UIViewController {
                 }
             }
         }
+    }
+
+    /// 先请求系统横屏；系统没转就自己把画面转过来，保证一定横着看
+    private func rotateToLandscape() {
+        AppOrientation.lock(.landscape)
+        for delay in [0.2, 0.45] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, !self.isLandscape else { return }
+                AppOrientation.lock(.landscape)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self = self, !self.isLandscape else { return }
+            self.applyFakeLandscape()
+        }
+    }
+
+    private var isLandscape: Bool {
+        view.window?.windowScene?.interfaceOrientation.isLandscape ?? false
+    }
+
+    /// 系统不让转时，把播放器按横屏尺寸摆好再旋转 90°
+    private func applyFakeLandscape() {
+        guard let window = view.window, !fakeRotated else { return }
+        fakeRotated = true
+        Log.write("rotate: 系统未转屏，改用画面旋转")
+        NSLayoutConstraint.deactivate(playerCons)
+        player.view.translatesAutoresizingMaskIntoConstraints = true
+        player.view.transform = .identity
+        let size = window.bounds.size
+        player.view.bounds = CGRect(x: 0, y: 0, width: size.height, height: size.width)
+        player.view.center = CGPoint(x: size.width / 2, y: size.height / 2)
+        player.view.transform = CGAffineTransform(rotationAngle: .pi / 2)
     }
 
     private func restorePlayerCons() {
@@ -160,6 +191,12 @@ final class PlayerFullscreenController: UIViewController {
     /// 收回到目标矩形后回调（由详情页负责 remove / dismiss / 重新嵌回）
     func zoomOut(to target: CGRect, done: @escaping () -> Void) {
         view.layoutIfNeeded()
+        if fakeRotated {
+            fakeRotated = false
+            player.view.transform = .identity
+            player.view.bounds = CGRect(origin: .zero, size: view.bounds.size)
+            player.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        }
         NSLayoutConstraint.deactivate(playerCons)
         player.view.translatesAutoresizingMaskIntoConstraints = true
         player.view.frame = view.bounds

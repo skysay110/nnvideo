@@ -138,7 +138,12 @@ final class PlayerViewController: UIViewController {
 
         guard isViewLoaded else { return }
         view.setNeedsLayout()
-        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        // 还没上屏时直接排版，别做动画，否则刚进页面会看到控件跳一下
+        if view.window == nil {
+            view.layoutIfNeeded()
+        } else {
+            UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        }
     }
 
     // MARK: 生命周期
