@@ -153,7 +153,7 @@ final class CategoryPageView: UIView, HomePageView {
             emptyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -40),
 
             spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
-            spinner.topAnchor.constraint(equalTo: collectionView.topAnchor, constant: 36)
+            spinner.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
 

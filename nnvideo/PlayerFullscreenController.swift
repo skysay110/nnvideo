@@ -11,16 +11,17 @@ enum AppOrientation {
     static func lock(_ mask: UIInterfaceOrientationMask) {
         forced = mask
         if #available(iOS 16.0, *) {
-            guard let scene = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive })
-                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
-            else { return }
-            let root = scene.keyWindow?.rootViewController
-            root?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+            guard let scene = scene else { return }
+            for w in scene.windows {
+                guard let root = w.rootViewController else { continue }
+                refreshStack(root)
+            }
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
                 Log.write("rotate fail \(err)")
             }
+            UIViewController.attemptRotationToDeviceOrientation()
         } else {
             let value: Int
             switch mask {
@@ -32,6 +33,13 @@ enum AppOrientation {
             UIViewController.attemptRotationToDeviceOrientation()
         }
     }
+}
+
+/// 让整条控制器链重新询问支持方向（含 tab/nav/模态）
+private func refreshStack(_ vc: UIViewController) {
+    vc.setNeedsUpdateOfSupportedInterfaceOrientations()
+    for child in vc.children { refreshStack(child) }
+    if let presented = vc.presentedViewController { refreshStack(presented) }
 }
 
 /// 全屏播放容器：接管播放器视图、强制横屏、右上角常驻关闭按钮
@@ -110,6 +118,12 @@ final class PlayerFullscreenController: UIViewController {
         super.viewWillAppear(animated)
         AppOrientation.lock(.landscape)
         view.setNeedsLayout()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 布局完成后再说一次，iOS 16+ 的几何更新要求视图已在窗口里
+        AppOrientation.lock(.landscape)
     }
 
     override func viewWillDisappear(_ animated: Bool) {

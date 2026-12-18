@@ -21,6 +21,7 @@ final class PlayerViewController: UIViewController {
     private var resolvedVia = ""
     private var requestToken = 0
     private var notifiedOrientation = false
+    private var orientationTimer: Timer?
 
     // MARK: 播放内核
 
@@ -631,12 +632,28 @@ final class PlayerViewController: UIViewController {
         }
         player.replaceCurrentItem(with: item)
         player.play()
+        startOrientationPolling()
         player.rate = speeds[speedIndex]
         overlay.playing = true
         updatePlayIcon()
         scheduleHide()
         setupPIP()
         Log.write("player start host=\(url.host ?? "-") via=\(resolvedVia)")
+    }
+
+    /// 有些线路 presentationSize 要等几秒才有，轮询兜底（最多约 8 秒）
+    private func startOrientationPolling() {
+        orientationTimer?.invalidate()
+        var ticks = 0
+        orientationTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
+            guard let self = self else { t.invalidate(); return }
+            ticks += 1
+            self.notifyOrientationIfNeeded()
+            if self.notifiedOrientation || ticks >= 16 {
+                t.invalidate()
+                self.orientationTimer = nil
+            }
+        }
     }
 
     /// 视频真实画面比例：宽 > 高说明是横屏片

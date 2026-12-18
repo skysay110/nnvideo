@@ -1094,7 +1094,9 @@ final class DetailViewController: UIViewController {
                 self.showPlayerBox(true)
             }
         }
-        present(host, animated: true, completion: nil)
+        present(host, animated: true) {
+            AppOrientation.lock(.landscape)
+        }
     }
     /// 收起播放器
     private func closePlayer(_ p: PlayerViewController) {
