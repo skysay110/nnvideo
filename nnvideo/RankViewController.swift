@@ -26,7 +26,7 @@ final class RankViewController: UIViewController {
     private let table = UITableView(frame: .zero, style: .plain)
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    private let plan: [(String, String)] = [("电影榜", "1"), ("热剧榜", "2"), ("综艺榜", "3"),
+    private var plan: [(String, String)] = [("电影榜", "1"), ("热剧榜", "2"), ("综艺榜", "3"),
                                             ("动漫榜", "4"), ("短剧榜", "5")]
     private var typeIndex = 0
     private var landscape = false
@@ -41,6 +41,7 @@ final class RankViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
         build()
+        loadTypes()
         NotificationCenter.default.addObserver(self, selector: #selector(onScrollTop),
                                               name: .nnScrollToTop, object: nil)
     }
@@ -167,7 +168,26 @@ final class RankViewController: UIViewController {
         table.reloadData()
     }
 
-    private func reload() {
+'    /// 榜单分类跟着 /types 走，和首页分类条保持一致
+    private func loadTypes() {
+        API.shared.get("/types") { [weak self] obj in
+            guard let self = self else { return }
+            let arr = obj?["data"] as? [[String: Any]] ?? []
+            let list = arr.compactMap { t -> (String, String)? in
+                let tid = API.text(t["type_id"])
+                let name = API.text(t["type_name"])
+                guard !tid.isEmpty, !name.isEmpty else { return nil }
+                return (name + "榜", tid)
+            }
+            guard list.count > 1 else { return }
+            self.plan = list
+            self.typeIndex = min(self.typeIndex, list.count - 1)
+            self.catBar.setItems(list.map { $0.0 }, selected: self.typeIndex)
+            self.reload()
+        }
+    }
+
+    private func reload() {'
         token += 1
         page = 1
         loading = false
@@ -185,7 +205,7 @@ final class RankViewController: UIViewController {
         let current = page
         let tid = plan[min(typeIndex, plan.count - 1)].1
         spinner.startAnimating()
-        let path = "/rank?order=day&type_id=\(Query.encode(tid))"
+        let path = "/rank?order=day&type_id=\(Query.encode(tid))&page=\(current)"
         API.shared.get(path) { [weak self] obj in
             guard let self = self, my == self.token else { return }
             self.loading = false
@@ -208,9 +228,14 @@ final class RankViewController: UIViewController {
                                 blurb: blurb.trimmingCharacters(in: .whitespacesAndNewlines),
                                 actor: API.text(v["vod_actor"]))
             }
-            self.items = list
+            if current == 1 {
+                self.items = list
+            } else {
+                let exist = Set(self.items.map { $0.id })
+                self.items += list.filter { !exist.contains($0.id) }
+            }
             self.page = current + 1
-            self.hasMore = false
+            self.hasMore = list.count >= 15
             self.started = true
             self.table.reloadData()
         }
