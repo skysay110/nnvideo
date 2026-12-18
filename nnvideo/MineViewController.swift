@@ -123,7 +123,8 @@ final class MineViewController: UIViewController {
         stack.addArrangedSubview(nameLabel)
         stack.setCustomSpacing(4, after: nameLabel)
 
-        subLabel.text = "本地模式 · 未登录"
+        // 版本号放这儿，装完一眼就能看出是不是新版
+        subLabel.text = "本地模式 · 未登录 · \(AppVersion.display)"
         subLabel.font = Theme.font(13)
         subLabel.textColor = UIColor(white: 1, alpha: 0.45)
         subLabel.textAlignment = .center

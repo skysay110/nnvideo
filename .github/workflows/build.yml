@@ -15,6 +15,14 @@ jobs:
       - name: 装 xcodegen
         run: brew install xcodegen
 
+      - name: 写入版本号
+        run: |
+          set -e
+          SHORT=$(cat VERSION | tr -d '\r\n ')
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT" nnvideo/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" nnvideo/Info.plist
+          echo "version=$SHORT build=${{ github.run_number }}"
+
       - name: 生成工程
         run: xcodegen generate
 
