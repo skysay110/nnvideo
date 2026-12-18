@@ -47,45 +47,60 @@ final class Src24 {
                 done(nil, "缓存线路配置不可用")
                 return
             }
-            self.call(base: base, apiKey: key, action: "cache",
-                      body: ["episode": token]) { obj in
-                guard let obj = obj else {
-                    done(nil, self.lastError ?? "缓存线路请求失败")
-                    return
-                }
-                guard API.text(obj["code"]) == "0",
-                      let data = obj["data"] as? [String: Any],
-                      let res = data["resource"] as? [String: Any] else {
-                    done(nil, API.text(obj["message"]).isEmpty ? "缓存线路无响应" : API.text(obj["message"]))
-                    return
-                }
-                let playURL = API.text(res["url"])
-                guard !playURL.isEmpty else {
-                    done(nil, "缓存线路未返回地址")
-                    return
-                }
-                var h: [String: String] = [:]
-                if let ua = (res["headers"] as? [String: Any]), let v = ua["User-Agent"] as? String, !v.isEmpty {
-                    h["User-Agent"] = v
-                }
-                if let ck = res["ck"] as? String, !ck.isEmpty {
-                    h["Cookie"] = Src24.decodeCookie(ck)
-                }
-                if let host = URL(string: playURL)?.host {
-                    self.hostHeaders[host] = h
-                    // CDN 防盗链签名上下文（ck 明文 + 替换域名 + 加密串）
-                    let rd = API.text(res["replace_domain"])
-                    let red = API.text(res["replace_encrypt_domain"])
-                    let domain = rd.isEmpty ? "\(URL(string: playURL)?.scheme ?? "http")://\(host)" : rd
-                    if let signer = Src24Signer(ckRaw: API.text(res["ck"]), domain: domain,
-                                                encrypt: red, userAgent: h["User-Agent"] ?? "Mozi") {
-                        self.hostSigners[host] = signer
-                        self.hostSigners[URL(string: domain)?.host ?? ""] = signer
-                    }
-                }
-                Log.write("src24 cache ok host=\(URL(string: playURL)?.host ?? "-")")
-                done(playURL, nil)
+            self.fetch(base: base, key: key, token: token, attempt: 0, done: done)
+        }
+    }
+
+    /// 缓存服务对未命中的集会先建任务（status=assigned 等），这里轮询几次等它 ready
+    private func fetch(base: String, key: String, token: String, attempt: Int,
+                       done: @escaping (String?, String?) -> Void) {
+        call(base: base, apiKey: key, action: "cache", body: ["episode": token]) { [weak self] obj in
+            guard let self = self else { return }
+            guard let obj = obj else {
+                done(nil, self.lastError ?? "缓存线路请求失败")
+                return
             }
+            let code = API.text(obj["code"]).isEmpty ? "-" : API.text(obj["code"])
+            let data = obj["data"] as? [String: Any]
+            let status = API.text(data?["status"])
+            let res = data?["resource"] as? [String: Any]
+            if code != "0" {
+                let msg = API.text(obj["message"])
+                done(nil, "缓存线路返回\(code)\(msg.isEmpty ? "" : " " + msg)")
+                return
+            }
+            let playURL = res == nil ? "" : API.text(res!["url"])
+            guard let res = res, !playURL.isEmpty else {
+                if attempt < 5 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        self.fetch(base: base, key: key, token: token, attempt: attempt + 1, done: done)
+                    }
+                } else {
+                    done(nil, "缓存线路还没准备好(\(status.isEmpty ? "未知" : status))")
+                }
+                return
+            }
+            var h: [String: String] = [:]
+            if let ua = (res["headers"] as? [String: Any]), let v = ua["User-Agent"] as? String, !v.isEmpty {
+                h["User-Agent"] = v
+            }
+            if let ck = res["ck"] as? String, !ck.isEmpty {
+                h["Cookie"] = Src24.decodeCookie(ck)
+            }
+            if let host = URL(string: playURL)?.host {
+                self.hostHeaders[host] = h
+                // CDN 防盗链签名上下文（ck 明文 + 替换域名 + 加密串）
+                let rd = API.text(res["replace_domain"])
+                let red = API.text(res["replace_encrypt_domain"])
+                let domain = rd.isEmpty ? "\(URL(string: playURL)?.scheme ?? "http")://\(host)" : rd
+                if let signer = Src24Signer(ckRaw: API.text(res["ck"]), domain: domain,
+                                            encrypt: red, userAgent: h["User-Agent"] ?? "Mozi") {
+                    self.hostSigners[host] = signer
+                    self.hostSigners[URL(string: domain)?.host ?? ""] = signer
+                }
+            }
+            Log.write("src24 cache ok status=\(status) host=\(URL(string: playURL)?.host ?? "-")")
+            done(playURL, nil)
         }
     }
 
