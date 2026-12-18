@@ -1095,6 +1095,8 @@ final class DetailViewController: UIViewController {
                     player.removeFromParent()
                 }
                 host.dismiss(animated: false) {
+                    // 退出全屏后放开方向，回到“跟着手机走”
+                    AppOrientation.lock(.allButUpsideDown)
                     self.attachInline(player)
                     self.showPlayerBox(true)
                 }

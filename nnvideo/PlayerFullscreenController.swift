@@ -1,8 +1,32 @@
 import UIKit
 
-/// 方向策略：全部交给系统，App 支持竖屏 + 左右横屏，转手机就跟着转
+/// 方向策略：平时跟着手机走；全屏播放时锁横屏，退出后放开
 enum AppOrientation {
-    static var current: UIInterfaceOrientationMask { .allButUpsideDown }
+
+    static var forced: UIInterfaceOrientationMask?
+
+    static var current: UIInterfaceOrientationMask { forced ?? .allButUpsideDown }
+
+    static func lock(_ mask: UIInterfaceOrientationMask) {
+        forced = mask
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let scene = scene else { return }
+        for w in scene.windows {
+            guard let root = w.rootViewController else { continue }
+            refreshStack(root)
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
+            Log.write("rotate fail \(err)")
+        }
+        UIViewController.attemptRotationToDeviceOrientation()
+    }
+}
+
+private func refreshStack(_ vc: UIViewController) {
+    vc.setNeedsUpdateOfSupportedInterfaceOrientations()
+    for child in vc.children { refreshStack(child) }
+    if let presented = vc.presentedViewController { refreshStack(presented) }
 }
 /// 全屏播放容器：接管播放器视图、右上角常驻关闭按钮
 /// 进入：先放大到铺满，再请求系统横屏（系统自带转屏动画，就是过渡）
@@ -13,6 +37,8 @@ final class PlayerFullscreenController: UIViewController {
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
     private var playerCons: [NSLayoutConstraint] = []
+    /// 转场结束后才允许显示关闭按钮
+    private var controlsReady = false
 
 
     var onClose: ((PlayerViewController) -> Void)?
@@ -52,6 +78,10 @@ final class PlayerFullscreenController: UIViewController {
         NSLayoutConstraint.activate(playerCons)
         player.didMove(toParent: self)
         player.applyMode()
+        // 关闭按钮跟着播放器控制层一起出现/消失
+        player.onControlsVisibleChanged = { [weak self] visible in
+            self?.updateCloseAlpha(visible)
+        }
 
         closeBtn.setImage(UIImage(systemName: "xmark"), for: .normal)
         closeBtn.tintColor = .white
@@ -116,9 +146,19 @@ final class PlayerFullscreenController: UIViewController {
         view.setNeedsLayout()
     }
 
-    /// 只做「放大铺满」，方向完全交给系统：手机横着就横着放，竖着就竖着放
+    private func updateCloseAlpha(_ visible: Bool) {
+        guard controlsReady else {
+            closeBtn.alpha = 0
+            return
+        }
+        UIView.animate(withDuration: 0.22) { self.closeBtn.alpha = visible ? 1 : 0 }
+    }
+
+    /// 放大结束后锁横屏（系统自带转屏动画），关闭按钮随控制层显隐
     private func enterLandscape() {
-        UIView.animate(withDuration: 0.16) { self.closeBtn.alpha = 1 }
+        AppOrientation.lock(.landscape)
+        controlsReady = true
+        updateCloseAlpha(player.controlsVisibleForHost)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
             UIView.animate(withDuration: 0.25) { self?.hint.alpha = 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -139,6 +179,7 @@ final class PlayerFullscreenController: UIViewController {
         pv.frame = view.bounds
         pv.layer.cornerRadius = 0
         pv.clipsToBounds = true
+        controlsReady = false
 
         UIView.animate(withDuration: 0.1) {
             self.closeBtn.alpha = 0

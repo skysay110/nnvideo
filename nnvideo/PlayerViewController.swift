@@ -116,6 +116,10 @@ final class PlayerViewController: UIViewController {
     var onPlaybackFailed: ((PlayerViewController) -> Void)?
     /// 拿到视频真实画面尺寸后回调：true = 横屏片（详情页负责自动全屏横屏）
     var onReadyOrientation: ((PlayerViewController, Bool) -> Void)?
+    /// 控制层显示/隐藏回调（全屏容器据此同步右上角关闭按钮）
+    var onControlsVisibleChanged: ((Bool) -> Void)?
+    /// 当前控制层是否可见（给外层容器读）
+    var controlsVisibleForHost: Bool { controlsVisible }
 
     /// 依据当前形态刷新按钮语义与紧凑度
     func applyMode() {
@@ -899,6 +903,7 @@ final class PlayerViewController: UIViewController {
         if player.rate <= 0 {
             bigPlay.alpha = 1
         }
+        onControlsVisibleChanged?(true)
         scheduleHide()
     }
 
@@ -910,6 +915,7 @@ final class PlayerViewController: UIViewController {
             self.bottomBar.alpha = 0
             self.bigPlay.alpha = 0
         }
+        onControlsVisibleChanged?(false)
         hideTimer?.invalidate()
     }
 
