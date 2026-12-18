@@ -168,9 +168,17 @@ extension DownloadsViewController: UITableViewDataSource, UITableViewDelegate {
             present(alert, animated: true, completion: nil)
             return
         }
-        // 离线 HLS 还走原地址播放，系统会自己用本地缓存
-        let src = t.playURL.isEmpty ? t.fileURL.absoluteString : t.playURL
-        if t.playURL.isEmpty && !FileManager.default.fileExists(atPath: t.fileURL.path) { return }
+        // 优先播本地文件（mp4 / HLS 的本地列表），没有本地再回落到远端地址
+        var src = t.fileURL.absoluteString
+        var isLocal = FileManager.default.fileExists(atPath: t.fileURL.path)
+        if !isLocal, !t.localPath.isEmpty, FileManager.default.fileExists(atPath: t.localPath) {
+            src = URL(fileURLWithPath: t.localPath).absoluteString
+            isLocal = true
+        }
+        if !isLocal {
+            guard !t.playURL.isEmpty else { return }
+            src = t.playURL
+        }
         let episode = Episode(name: t.title, url: src)
         let session = PlaySession(vodId: t.vodId, vodName: t.vodName,
                                   pic: "", playerId: "local",

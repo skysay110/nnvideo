@@ -56,6 +56,7 @@ final class DownloadManager: NSObject {
     private var hlsSession: AVAssetDownloadURLSession!
     private var assetTasks: [String: AVAssetDownloadTask] = [:]
     private var runningId: String?
+    private var activeHLS: HLSDownloader?
 
     static var storageDir: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -122,9 +123,7 @@ final class DownloadManager: NSObject {
     func remove(id: String) {
         if let t = task(id: id) {
             if t.state == .running { cancelRunning() }
-            if !t.localPath.isEmpty {
-                try? FileManager.default.removeItem(atPath: t.localPath)
-            }
+            cleanLocal(t)
             try? FileManager.default.removeItem(at: t.fileURL)
             removeManifest(id: id)
         }
@@ -132,10 +131,21 @@ final class DownloadManager: NSObject {
         notify()
     }
 
+    /// 删掉本地内容：HLS 目录整目录删，mp4 删文件
+    private func cleanLocal(_ t: DownloadTask) {
+        guard !t.localPath.isEmpty else { return }
+        let u = URL(fileURLWithPath: t.localPath)
+        if u.lastPathComponent == "index.m3u8" {
+            try? FileManager.default.removeItem(at: u.deletingLastPathComponent())
+        } else {
+            try? FileManager.default.removeItem(at: u)
+        }
+    }
+
     func removeAll() {
         cancelRunning()
         for t in tasks {
-            if !t.localPath.isEmpty { try? FileManager.default.removeItem(atPath: t.localPath) }
+            cleanLocal(t)
             try? FileManager.default.removeItem(at: t.fileURL)
         }
         tasks.removeAll()
@@ -210,28 +220,54 @@ final class DownloadManager: NSObject {
     // MARK: - HLS 离线资产
 
     private func startHLSDownload(id: String, url: URL) {
-        guard let t = task(id: id) else { next(); return }
-        let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": [
-                "User-Agent": DownloadManager.browserUA,
-                "Referer": "\(url.scheme ?? "https")://\(url.host ?? "")/"
-            ]
-        ])
-        let title = "nn-\(abs(id.hashValue))"
-        guard let at = hlsSession.makeAssetDownloadTask(asset: asset,
-                                                        assetTitle: title,
-                                                        assetArtworkData: nil,
-                                                        options: [AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: 2_000_000]) else {
-            fail(id: id, note: "系统不接受这个视频流，换个线路试试")
-            return
-        }
-        at.taskDescription = id
-        assetTasks[id] = at
+        guard task(id: id) != nil else { next(); return }
+        let dir = DownloadManager.storageDir.appendingPathComponent("hls-\(abs(id.hashValue))", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        let referer = "\(url.scheme ?? "https")://\(url.host ?? "")/"
+        let downloader = HLSDownloader(userAgent: DownloadManager.browserUA, referer: referer)
+        activeHLS = downloader
         if let i = tasks.firstIndex(where: { $0.id == id }) {
             tasks[i].playURL = url.absoluteString
-            tasks[i].fileName = title + ".movpkg"
+            tasks[i].localPath = dir.path
+            tasks[i].note = ""
         }
-        at.resume()
+        notify()
+        Log.write("hls start host=\(url.host ?? "-")")
+
+        downloader.run(playlistURL: url, outputDir: dir, progress: { [weak self] p in
+            DispatchQueue.main.async { self?.update(id: id, progress: p) }
+        }, completion: { [weak self] result in
+            guard let self = self else { return }
+            self.activeHLS = nil
+            switch result {
+            case .success(let listURL):
+                Log.write("hls ok id=\(id)")
+                self.finishHLS(id: id, localList: listURL, dir: dir)
+            case .failure(let err):
+                Log.write("hls fail id=\(id) msg=\(err.localizedDescription)")
+                try? FileManager.default.removeItem(at: dir)
+                self.fail(id: id, note: "缓存失败：\(err.localizedDescription)")
+            }
+        })
+    }
+
+    private func finishHLS(id: String, localList: URL, dir: URL) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { next(); return }
+        let size = DownloadManager.directorySize(dir)
+        guard size > 1024 else {
+            try? FileManager.default.removeItem(at: dir)
+            fail(id: id, note: "缓存下来是空的，换个线路试试")
+            return
+        }
+        tasks[i].state = .done
+        tasks[i].progress = 1
+        tasks[i].byteSize = size
+        tasks[i].note = ""
+        tasks[i].localPath = localList.path
+        tasks[i].playURL = ""
+        saveManifest(tasks[i])
+        notify()
+        next()
     }
 
     // MARK: - 状态更新
@@ -281,7 +317,7 @@ final class DownloadManager: NSObject {
             tasks[i].note = note
             tasks[i].progress = 0
             if !tasks[i].localPath.isEmpty {
-                try? FileManager.default.removeItem(atPath: tasks[i].localPath)
+                cleanLocal(tasks[i])
                 tasks[i].localPath = ""
             }
             try? FileManager.default.removeItem(at: tasks[i].fileURL)

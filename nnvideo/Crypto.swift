@@ -74,6 +74,29 @@ enum Crypto {
         return data
     }
 
+    /// AES-128-CBC 原始解密（不剥 PKCS7，HLS 分片用）
+    static func aesCBCDecryptRaw(_ raw: Data, key: Data, iv: [UInt8]) -> Data? {
+        guard raw.count % 16 == 0, !raw.isEmpty, key.count == 16, iv.count == 16 else { return nil }
+        var out = [UInt8](repeating: 0, count: raw.count + kCCBlockSizeAES128)
+        var moved = 0
+        let status = raw.withUnsafeBytes { rawPtr -> CCCryptorStatus in
+            key.withUnsafeBytes { keyPtr -> CCCryptorStatus in
+                iv.withUnsafeBytes { ivPtr -> CCCryptorStatus in
+                    CCCrypt(CCOperation(kCCDecrypt),
+                            CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(0),
+                            keyPtr.baseAddress, key.count,
+                            ivPtr.baseAddress,
+                            rawPtr.baseAddress, raw.count,
+                            &out, out.count,
+                            &moved)
+                }
+            }
+        }
+        guard status == kCCSuccess, moved > 0 else { return nil }
+        return Data(out.prefix(moved))
+    }
+
     /// AES-128-ECB + PKCS7 解密（封面图 aes_ecb_base64 用）
     static func decryptECB(_ raw: Data, key: [UInt8]) -> Data? {
         guard raw.count % 16 == 0, !raw.isEmpty, key.count == 16 else { return nil }

@@ -63,6 +63,10 @@ final class API {
         req.setValue("ios", forHTTPHeaderField: "p")
         req.setValue("com.fei.sdf.hdhsj", forHTTPHeaderField: "pkg")
         req.setValue("prince/1.7.0", forHTTPHeaderField: "User-Agent")
+        if let token = Session.token {
+            req.setValue(token, forHTTPHeaderField: "token")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
 
         session.dataTask(with: req) { data, _, err in
             guard let data = data,

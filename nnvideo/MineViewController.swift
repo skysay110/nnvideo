@@ -16,10 +16,10 @@ final class MineViewController: UIViewController {
     private let functions: [(String, String)] = [
         ("我的收藏", "star"),
         ("我的下载", "arrow.down.circle"),
+        ("账号登录", "person.crop.circle"),
         ("分享APP", "person.badge.plus"),
         ("公告通知", "bell"),
         ("意见反馈", "ellipsis.bubble"),
-        ("答题转正", "person.text.rectangle"),
         ("帮助中心", "headphones"),
         ("设置", "gearshape")
     ]
@@ -37,6 +37,18 @@ final class MineViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         reloadHistory()
+        refreshAccount()
+    }
+
+    /// 账号态：登录后显示用户名，未登录显示提示
+    private func refreshAccount() {
+        if Session.isLoggedIn {
+            nameLabel.text = Session.username ?? "已登录"
+            subLabel.text = "已登录 · \(AppVersion.display)"
+        } else {
+            nameLabel.text = "牛牛视频用户"
+            subLabel.text = "本地模式 · 未登录 · \(AppVersion.display)"
+        }
     }
 
     @objc private func onScrollTop() {
@@ -384,6 +396,10 @@ final class MineViewController: UIViewController {
         }
         if name == "我的下载" {
             navigationController?.pushViewController(DownloadsViewController(), animated: true)
+            return
+        }
+        if name == "账号登录" {
+            navigationController?.pushViewController(LoginViewController(), animated: true)
             return
         }
         let alert = UIAlertController(title: name, message: "这个功能还在做，很快上线", preferredStyle: .alert)
