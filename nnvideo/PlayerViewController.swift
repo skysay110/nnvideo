@@ -169,7 +169,6 @@ final class PlayerViewController: UIViewController {
         overlay.isHidden = !danmakuOn
         updateDanmakuButton()
         loadCurrent()
-        observeKeys()
         applyMode()
     }
 
