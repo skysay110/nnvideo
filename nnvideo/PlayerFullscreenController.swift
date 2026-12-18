@@ -110,6 +110,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
 
     private let player: PlayerViewController
     private let stage = UIView()
+    /// 全屏时铺在视频下面的黑底，下滑退出时淡出，露出详情页
+    private let dim = UIView()
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
     private var playerCons: [NSLayoutConstraint] = []
@@ -125,7 +127,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     init(player: PlayerViewController) {
         self.player = player
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
+        // 用 overFullScreen，下滑退出时下面露出来的是播放页而不是黑屏
+        modalPresentationStyle = .overFullScreen
         modalPresentationCapturesStatusBarAppearance = true
     }
 
@@ -140,7 +143,12 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
+
+        dim.backgroundColor = .black
+        dim.frame = view.bounds
+        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(dim)
 
         stage.frame = view.bounds
         stage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -215,12 +223,12 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         pv.layer.cornerCurve = .continuous
         pv.clipsToBounds = true
         pv.frame = startFrame
-        view.backgroundColor = UIColor.black.withAlphaComponent(0)
+        dim.alpha = 0
 
         pv.alpha = 0.92
         UIView.animate(withDuration: 0.18, delay: 0,
                        options: [.curveEaseInOut]) {
-            self.view.backgroundColor = .black
+            self.dim.alpha = 1
             pv.alpha = 1
             pv.frame = self.view.bounds
             pv.layer.cornerRadius = 0
@@ -320,7 +328,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             stage.transform = CGAffineTransform(translationX: 0, y: dy).scaledBy(x: scale, y: scale)
             // 跟着手指一起淡出，别到最后一下子消失
             stage.alpha = max(0.12, 1 - dy / (h * 0.85))
-            view.backgroundColor = UIColor.black.withAlphaComponent(max(0.0, 1 - dy / (h * 0.6)))
+            self.dim.alpha = max(0, 1 - dy / (h * 0.6))
         case .ended, .cancelled:
             draggingDown = false
             let dy = max(0, t.y)
@@ -330,7 +338,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
                 UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
                     self.stage.transform = CGAffineTransform(translationX: 0, y: h).scaledBy(x: 0.84, y: 0.84)
                     self.stage.alpha = 0
-                    self.view.backgroundColor = .clear
+                    self.dim.alpha = 0
                 } completion: { _ in
                     self.onClose?(self.player)
                 }
@@ -339,7 +347,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
                                initialSpringVelocity: 0.4, options: [.curveEaseOut]) {
                     self.stage.transform = .identity
                     self.stage.alpha = 1
-                    self.view.backgroundColor = .black
+                    self.dim.alpha = 1
                 } completion: { _ in
                     self.controlsReady = true
                     self.updateCloseAlpha(self.player.controlsVisibleForHost)
@@ -417,7 +425,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut]) {
             pv.frame = target
             pv.layer.cornerRadius = 10
-            self.view.backgroundColor = .clear
+            self.dim.alpha = 0
             self.closeBtn.alpha = 0
             self.hint.alpha = 0
         } completion: { _ in
@@ -468,7 +476,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             UIView.animate(withDuration: 0.3, delay: 0,
                            usingSpringWithDamping: 0.96, initialSpringVelocity: 0.2,
                            options: [.curveEaseInOut]) {
-                self.view.backgroundColor = UIColor.black.withAlphaComponent(0)
+                self.dim.alpha = 0
                 pv.frame = target
                 pv.layer.cornerRadius = 10
             } completion: { _ in

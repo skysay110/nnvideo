@@ -67,6 +67,8 @@ final class PlayerViewController: UIViewController {
     private var lastSave: Double = 0
     private var lastVolumeFloat: Float?
     private var controlsVisible = true
+    /// 控件刚显示出来的时间，避免刚弹出来点一下就被藏了
+    private var controlsShownAt = Date.distantPast
     private var danmakuOn = true
     private var isSeeking = false
     private var seekStartTime: Double = 0
@@ -797,9 +799,10 @@ final class PlayerViewController: UIViewController {
     // MARK: 手势
 
     @objc private func singleTap() {
+        // 点画面空白处：有控件就收起来，没控件就弹出来
         if controlsVisible {
-            // 已经显示了就不隐藏，只把自动隐藏的倒计时重新计
-            scheduleHide()
+            if Date().timeIntervalSince(controlsShownAt) < 0.7 { return }
+            hideControls()
         } else {
             showControls()
         }
@@ -901,6 +904,7 @@ final class PlayerViewController: UIViewController {
 
     private func showControls() {
         controlsVisible = true
+        controlsShownAt = Date()
         UIView.animate(withDuration: 0.24) {
             self.topBar.alpha = 1
             self.sideStack.alpha = 1
