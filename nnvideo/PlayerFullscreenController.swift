@@ -269,6 +269,12 @@ final class PlayerFullscreenController: UIViewController {
     }
 
     private func enterLandscape() {
+        // 竖屏片（短剧、竖版视频）不进横屏，全屏就是竖着铺满
+        if player.isPortraitVideo {
+            controlsReady = true
+            updateCloseAlpha(player.controlsVisibleForHost)
+            return
+        }
         AppOrientation.lock(.landscape)
         controlsReady = true
         updateCloseAlpha(player.controlsVisibleForHost)
@@ -318,6 +324,11 @@ final class PlayerFullscreenController: UIViewController {
     private var awaitingPortrait = false
 
     func prepareExit() {
+        // 本来就是竖屏（竖屏片全屏）就不用等转场了
+        if view.bounds.height >= view.bounds.width, !AppOrientation.current.contains(.landscape) {
+            onRotatedToPortrait?()
+            return
+        }
         awaitingPortrait = true
         AppOrientation.lock(.portrait)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in

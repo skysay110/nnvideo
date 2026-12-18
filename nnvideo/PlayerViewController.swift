@@ -22,6 +22,8 @@ final class PlayerViewController: UIViewController {
     private var requestToken = 0
     private var notifiedOrientation = false
     private var orientationTimer: Timer?
+    /// 当前片子是不是竖屏片（未知时按横屏处理）
+    private(set) var isPortraitVideo = false
 
     // MARK: 播放内核
 
@@ -559,6 +561,7 @@ final class PlayerViewController: UIViewController {
     func load(session: PlaySession, startAt: Double = 0) {
         self.session = session
         notifiedOrientation = false
+        isPortraitVideo = false
         self.startAt = startAt
         titleLabel.text = session.vodName
         subtitleLabel.text = session.episodeName
@@ -649,6 +652,7 @@ final class PlayerViewController: UIViewController {
         guard !notifiedOrientation, let item = player.currentItem else { return }
         let size = item.presentationSize
         guard size.width > 1, size.height > 1 else { return }
+        isPortraitVideo = size.height > size.width * 1.02
         notifiedOrientation = true
         onReadyOrientation?(self, size.width > size.height * 1.05)
     }
