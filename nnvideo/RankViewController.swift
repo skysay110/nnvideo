@@ -185,7 +185,7 @@ final class RankViewController: UIViewController {
         let current = page
         let tid = plan[min(typeIndex, plan.count - 1)].1
         spinner.startAnimating()
-        let path = "/list?area=&class=&year=&lang=&page=\(current)&type_id=\(Query.encode(tid))&order=hot"
+        let path = "/rank?order=day&type_id=\(Query.encode(tid))"
         API.shared.get(path) { [weak self] obj in
             guard let self = self, my == self.token else { return }
             self.loading = false
@@ -208,9 +208,9 @@ final class RankViewController: UIViewController {
                                 blurb: blurb.trimmingCharacters(in: .whitespacesAndNewlines),
                                 actor: API.text(v["vod_actor"]))
             }
-            self.items += list
+            self.items = list
             self.page = current + 1
-            self.hasMore = list.count >= 12
+            self.hasMore = false
             self.started = true
             self.table.reloadData()
         }
