@@ -1013,6 +1013,28 @@ final class DetailViewController: UIViewController {
         inlinePlayer = p
         attachInline(p)
         showPlayerBox(true)
+
+        // 进场：视频框先略小，画面淡入放大，海报同时淡出，别硬切
+        let full = playerBoxHeight
+        if let c = playerHeightC {
+            c.constant = floor(full * 0.86)
+            view.layoutIfNeeded()
+            c.constant = full
+        }
+        p.view.alpha = 0
+        p.view.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+        heroImage.alpha = 1
+        heroImage.isHidden = false
+        UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.88,
+                       initialSpringVelocity: 0.25, options: [.curveEaseOut]) {
+            self.view.layoutIfNeeded()
+            p.view.alpha = 1
+            p.view.transform = .identity
+            self.heroImage.alpha = 0
+        } completion: { _ in
+            self.heroImage.isHidden = true
+            self.heroImage.alpha = 1
+        }
     }
 
     private func attachInline(_ p: PlayerViewController) {

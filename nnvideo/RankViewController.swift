@@ -24,6 +24,9 @@ final class RankViewController: UIViewController {
     private let modeBox = UIView()
     private let verticalTag = UILabel()
     private let horizontalTag = UILabel()
+    /// 竖图/横图 那个会滑过去的绿块
+    private let modePill = UIView()
+    private var modePillLeading: NSLayoutConstraint?
     private let pager = UIScrollView()
 
     private var plan: [(String, String)] = [("电影榜", "1"), ("热剧榜", "2"), ("综艺榜", "3"),
@@ -83,6 +86,12 @@ final class RankViewController: UIViewController {
         modeBox.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(modeBox)
 
+        modePill.backgroundColor = Theme.green
+        modePill.layer.cornerRadius = 14
+        modePill.layer.cornerCurve = .continuous
+        modePill.translatesAutoresizingMaskIntoConstraints = false
+        modeBox.addSubview(modePill)
+
         for (tag, title) in [(verticalTag, "竖图"), (horizontalTag, "横图")] {
             tag.text = title
             tag.textAlignment = .center
@@ -127,6 +136,10 @@ final class RankViewController: UIViewController {
             modeBox.widthAnchor.constraint(equalToConstant: 108),
             modeBox.heightAnchor.constraint(equalToConstant: 34),
 
+            modePill.centerYAnchor.constraint(equalTo: modeBox.centerYAnchor),
+            modePill.widthAnchor.constraint(equalToConstant: 50),
+            modePill.heightAnchor.constraint(equalToConstant: 28),
+
             verticalTag.leadingAnchor.constraint(equalTo: modeBox.leadingAnchor, constant: 3),
             verticalTag.centerYAnchor.constraint(equalTo: modeBox.centerYAnchor),
             verticalTag.widthAnchor.constraint(equalToConstant: 50),
@@ -144,6 +157,10 @@ final class RankViewController: UIViewController {
             pager.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             pager.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+
+        modePillLeading = modePill.leadingAnchor.constraint(equalTo: modeBox.leadingAnchor,
+                                                            constant: landscape ? 55 : 3)
+        modePillLeading?.isActive = true
 
         _ = ensurePage(0)
         pages[0]?.start()
@@ -210,11 +227,20 @@ final class RankViewController: UIViewController {
 
     // MARK: - 竖图 / 横图
 
-    private func paintMode() {
-        for (tag, on) in [(verticalTag, !landscape), (horizontalTag, landscape)] {
-            tag.textColor = on ? .black : UIColor(white: 1, alpha: 0.6)
-            tag.backgroundColor = on ? Theme.green : .clear
-            tag.font = Theme.font(13, on ? .bold : .semibold)
+    private func paintMode(animated: Bool = false) {
+        let apply = {
+            self.modePillLeading?.constant = self.landscape ? 55 : 3
+            for (tag, on) in [(self.verticalTag, !self.landscape), (self.horizontalTag, self.landscape)] {
+                tag.textColor = on ? .black : UIColor(white: 1, alpha: 0.6)
+                tag.font = Theme.font(13, on ? .bold : .semibold)
+            }
+            self.modeBox.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.9,
+                           initialSpringVelocity: 0.4, options: [.curveEaseOut], animations: apply)
+        } else {
+            apply()
         }
     }
 
@@ -222,8 +248,16 @@ final class RankViewController: UIViewController {
         let want = (g.view === horizontalTag)
         guard want != landscape else { return }
         landscape = want
-        paintMode()
-        for (_, page) in pages { page.isLandscape = want }
+        paintMode(animated: true)
+        // 列表跟着淡入淡出换比例，不硬切
+        UIView.animate(withDuration: 0.12) {
+            for (_, page) in self.pages { page.alpha = 0.55 }
+        } completion: { _ in
+            for (_, page) in self.pages { page.isLandscape = want }
+            UIView.animate(withDuration: 0.26, delay: 0.02, options: [.curveEaseOut]) {
+                for (_, page) in self.pages { page.alpha = 1 }
+            }
+        }
     }
 
     /// 榜单分类跟着 /types 走，和首页分类条保持一致
@@ -337,8 +371,17 @@ final class RankPage: UIView, UITableViewDataSource, UITableViewDelegate {
 
     var isLandscape = false {
         didSet {
+            guard isLandscape != oldValue else { return }
             table.rowHeight = RankCardCell.rowHeight(landscape: isLandscape)
-            table.reloadData()
+            table.transform = CGAffineTransform(scaleX: 0.985, y: 0.985)
+            UIView.transition(with: table, duration: 0.26,
+                              options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                self.table.reloadData()
+            }
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9,
+                           initialSpringVelocity: 0.2, options: [.curveEaseOut]) {
+                self.table.transform = .identity
+            }
         }
     }
 
