@@ -1,6 +1,7 @@
 import UIKit
 
-/// 根容器：首页 / 榜单 / 历史 + 悬浮液态玻璃 TabBar（选中胶囊会滑动过去）
+/// 根容器：首页 / 榜单 / 历史 + 悬浮液态玻璃 TabBar
+/// 交互按系统 TabBar 做：按住不放可以横向划动，胶囊跟着手指走，松手即选中切换
 final class RootTabController: UIViewController {
 
     private var navs: [UINavigationController] = []
@@ -10,6 +11,7 @@ final class RootTabController: UIViewController {
     private var capsuleCenters: [NSLayoutConstraint] = []
     private var activeCenter: NSLayoutConstraint?
     private var current = 0
+    private var preview = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -50,24 +52,20 @@ final class RootTabController: UIViewController {
         let row = UIStackView()
         row.axis = .horizontal
         row.distribution = .fillEqually
+        row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
         tabGlass.content.addSubview(row)
 
         let configs: [(String, String)] = [("house.fill", "首页"),
                                            ("chart.bar.fill", "榜单"),
                                            ("clock.arrow.circlepath", "历史")]
-        for (i, cfg) in configs.enumerated() {
+        for cfg in configs {
             let item = TabItem(icon: cfg.0, title: cfg.1)
-            item.tag = i
-            item.addTarget(self, action: #selector(tabTap(_:)), for: .touchUpInside)
-            item.onPress = { [weak self] down in
-                self?.capsule.grow(down)
-            }
             row.addArrangedSubview(item)
             items.append(item)
         }
 
-        // 滑块胶囊：放在行下面，随选中项滑动
+        // 滑块胶囊：放在行下面，随手指横向滑动
         capsule.translatesAutoresizingMaskIntoConstraints = false
         capsule.isUserInteractionEnabled = false
         tabGlass.content.insertSubview(capsule, belowSubview: row)
@@ -89,6 +87,7 @@ final class RootTabController: UIViewController {
         ])
 
         for item in items {
+            item.tag = capsuleCenters.count
             capsuleCenters.append(capsule.centerXAnchor.constraint(equalTo: item.centerXAnchor))
         }
         activeCenter = capsuleCenters[0]
@@ -96,18 +95,78 @@ final class RootTabController: UIViewController {
 
         items.first?.isSelected = true
         capsule.setHighlighted(true, animated: false)
+
+        // 整条栏都能按、都能划
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
+        pan.minimumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 1
+        tabGlass.content.addGestureRecognizer(pan)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tabGlass.content.addGestureRecognizer(tap)
     }
 
-    @objc private func tabTap(_ sender: TabItem) {
-        let index = sender.tag
-        guard index != current, navs.indices.contains(index) else { return }
+    // MARK: - 按住滑动 / 点按
 
-        // 切换内容（淡入，避免硬切）
+    @objc private func handleScrub(_ g: UIPanGestureRecognizer) {
+        let p = g.location(in: tabGlass.content)
+        switch g.state {
+        case .began:
+            preview = index(at: p)
+            capsule.grow(true)
+            items.forEach { $0.isSelected = ($0.tag == preview) }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        case .changed:
+            let idx = index(at: p)
+            guard idx != preview else { return }
+            preview = idx
+            items.forEach { $0.isSelected = ($0.tag == idx) }
+            moveCapsule(to: idx, animated: true, quick: true)
+            UISelectionFeedbackGenerator().selectionChanged()
+
+        case .ended:
+            capsule.grow(false)
+            commit(preview)
+
+        case .cancelled, .failed:
+            capsule.grow(false)
+            preview = current
+            items.forEach { $0.isSelected = ($0.tag == current) }
+            moveCapsule(to: current, animated: true)
+
+        default:
+            break
+        }
+    }
+
+    @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        let idx = index(at: g.location(in: tabGlass.content))
+        capsule.grow(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+            self?.capsule.grow(false)
+        }
+        commit(idx)
+    }
+
+    private func index(at point: CGPoint) -> Int {
+        for (i, item) in items.enumerated() {
+            let f = item.convert(item.bounds, to: tabGlass.content)
+            if point.x < f.maxX { return i }
+        }
+        return max(0, items.count - 1)
+    }
+
+    private func commit(_ idx: Int) {
+        preview = idx
+        items.forEach { $0.isSelected = ($0.tag == idx) }
+        moveCapsule(to: idx, animated: true)
+
+        guard idx != current, navs.indices.contains(idx) else { return }
         let from: UIView = navs[current].view
-        let to: UIView = navs[index].view
+        let to: UIView = navs[idx].view
         to.isHidden = false
         to.alpha = 0
-        from.alpha = 1
         UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
             to.alpha = 1
             from.alpha = 0
@@ -115,16 +174,11 @@ final class RootTabController: UIViewController {
             from.isHidden = true
             from.alpha = 1
         }
-
-        current = index
-        for item in items {
-            item.isSelected = (item.tag == index)
-        }
-        moveCapsule(to: index, animated: true)
+        current = idx
         setNeedsStatusBarAppearanceUpdate()
     }
 
-    private func moveCapsule(to index: Int, animated: Bool) {
+    private func moveCapsule(to index: Int, animated: Bool, quick: Bool = false) {
         guard capsuleCenters.indices.contains(index) else { return }
         let target = capsuleCenters[index]
         guard target !== activeCenter else { return }
@@ -132,15 +186,16 @@ final class RootTabController: UIViewController {
         target.isActive = true
         activeCenter = target
 
-        if animated {
-            UIView.animate(withDuration: 0.46, delay: 0,
-                           usingSpringWithDamping: 0.74, initialSpringVelocity: 0.85,
-                           options: [.allowUserInteraction, .beginFromCurrentState]) {
-                self.tabGlass.content.layoutIfNeeded()
-            }
-            capsule.pop()
-        } else {
+        guard animated else {
             tabGlass.content.layoutIfNeeded()
+            return
+        }
+        let duration = quick ? 0.18 : 0.44
+        let damping: CGFloat = quick ? 0.9 : 0.74
+        UIView.animate(withDuration: duration, delay: 0,
+                       usingSpringWithDamping: damping, initialSpringVelocity: quick ? 0.2 : 0.8,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.tabGlass.content.layoutIfNeeded()
         }
     }
 }
@@ -160,7 +215,6 @@ private final class TabCapsule: UIView {
         layer.masksToBounds = true
         layer.borderWidth = 0.9
         layer.borderColor = UIColor(white: 1, alpha: 0.34).cgColor
-        alpha = 0
 
         blur.isUserInteractionEnabled = false
         blur.translatesAutoresizingMaskIntoConstraints = false
@@ -200,52 +254,37 @@ private final class TabCapsule: UIView {
         CATransaction.commit()
     }
 
-    /// 第一次出现时淡入，之后每次切换轻微回弹
     func setHighlighted(_ on: Bool, animated: Bool) {
         if !animated {
             alpha = on ? 1 : 0
             return
         }
-        if on && alpha < 1 {
-            UIView.animate(withDuration: 0.26) { self.alpha = 1 }
-        }
+        UIView.animate(withDuration: 0.26) { self.alpha = on ? 1 : 0 }
     }
 
-    func pop() {
-        transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
-        UIView.animate(withDuration: 0.5, delay: 0,
-                       usingSpringWithDamping: 0.6, initialSpringVelocity: 0.8,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = .identity
-        }
-    }
-
-    /// 手指按在 Tab 上时，胶囊跟着鼓起来（松手回弹）
+    /// 手指按上去：玻璃鼓起来；松手：弹性回落
     func grow(_ on: Bool) {
-        UIView.animate(withDuration: on ? 0.16 : 0.4,
+        UIView.animate(withDuration: on ? 0.18 : 0.42,
                        delay: 0,
-                       usingSpringWithDamping: on ? 0.7 : 0.5,
+                       usingSpringWithDamping: on ? 0.68 : 0.5,
                        initialSpringVelocity: on ? 0.4 : 0.9,
                        options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = on ? CGAffineTransform(scaleX: 1.06, y: 1.08) : .identity
+            self.transform = on ? CGAffineTransform(scaleX: 1.06, y: 1.10) : .identity
         }
     }
 }
 
-/// 底部一个 Tab：图标 + 文字（选中状态只改颜色，胶囊由容器统一绘制）
+/// 底部一个 Tab：图标 + 文字（单纯显示，触摸由整条 TabBar 统一处理）
 private final class TabItem: UIControl {
 
     private let icon = UIImageView()
     private let label = UILabel()
-    private let symbolName: String
-    var onPress: ((Bool) -> Void)?
 
     override var isSelected: Bool {
         didSet { update() }
     }
 
     init(icon symbol: String, title: String) {
-        self.symbolName = symbol
         super.init(frame: .zero)
 
         icon.image = UIImage(systemName: symbol)
@@ -271,30 +310,10 @@ private final class TabItem: UIControl {
         ])
 
         update()
-
-        addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
-        addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    @objc private func pressDown() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        onPress?(true)
-        UIView.animate(withDuration: 0.16, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0.4,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = CGAffineTransform(scaleX: 1.05, y: 1.05)
-        }
-    }
-
-    @objc private func pressUp() {
-        onPress?(false)
-        UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.9,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = .identity
-        }
     }
 
     private func update() {
