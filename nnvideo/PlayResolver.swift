@@ -32,13 +32,6 @@ final class PlayResolver {
                 }
             }
 
-            if let digits = PlayResolver.leadingDigits(raw) {
-                let t = self.parser(cfg, "thzy")
-                var tpl = "http://91.110.167.179:856/jx/thz.php?id=%s"
-                if let v = t?["url"] as? String, !v.isEmpty { tpl = v }
-                let ua = t.map { PlayResolver.userAgent(of: $0) } ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-                plan.append(("备用·牛牛资源", tpl.replacingOccurrences(of: "%s", with: digits), ua))
-            }
 
             if plan.isEmpty {
                 completion(nil, "无可用线路")
@@ -125,8 +118,9 @@ final class PlayResolver {
            let obj = try? JSONSerialization.jsonObject(with: data) {
             if let u = deepFind(obj, depth: 0) { return u }
         }
+        // 只认真正的视频地址，避免把跳转页/广告页当成播放地址（会播成别的片子）
         if let u = firstMatch("https?://[^\\s\"'<>\\\\]+\\.(m3u8|mp4)[^\\s\"'<>\\\\]*", text) { return u }
-        return firstMatch("https?://[^\\s\"'<>\\\\]+", text)
+        return nil
     }
 
     private static func deepFind(_ any: Any, depth: Int) -> String? {

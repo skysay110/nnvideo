@@ -101,6 +101,8 @@ final class CategoryPageView: UIView, HomePageView {
         collectionView.register(GridCell.self, forCellWithReuseIdentifier: GridCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(collectionView)
+        // 筛选行必须压在列表之上，否则点不动（列表全屏铺满会吃掉手势）
+        bringSubviewToFront(filterScroll)
 
         let rc = UIRefreshControl()
         rc.tintColor = UIColor(white: 1, alpha: 0.5)
@@ -184,6 +186,7 @@ final class CategoryPageView: UIView, HomePageView {
         }
         filterHeight?.constant = CGFloat(rows) * 40
         collectionView.contentInset.top = CGFloat(rows) * 40
+        bringSubviewToFront(filterScroll)
     }
 
     private func makeFilterRow(title: String?, key: String, values: [String],
