@@ -24,8 +24,8 @@ final class RootTabController: UITabBarController {
     private func buildTabs() {
         let configs: [(UIViewController, String, String)] = [
             (MainViewController(), "首页", "house.fill"),
-            (RankViewController(), "榜单", "chart.bar.fill"),
-            (HistoryViewController(), "历史", "clock.arrow.circlepath")
+            (RankViewController(), "榜单", "flame.fill"),
+            (MineViewController(), "我的", "person.crop.circle.fill")
         ]
 
         var stack: [UIViewController] = []
@@ -38,7 +38,7 @@ final class RootTabController: UITabBarController {
             nav.tabBarItem = UITabBarItem(title: cfg.1,
                                           image: UIImage(systemName: cfg.2),
                                           tag: i)
-            if cfg.1 == "历史" {
+            if cfg.1 == "我的" {
                 nav.tabBarItem.badgeValue = "10"
             }
             stack.append(nav)

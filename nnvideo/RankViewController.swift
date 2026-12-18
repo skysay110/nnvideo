@@ -1,104 +1,106 @@
 import UIKit
 
-/// 榜单：热播榜（站内热度排序）/ 评分榜（按评分排序），按分类切换
+/// 榜单条目：列表接口里的原始字段（排名、标签、简介、演员）
+struct RankItem {
+    var id: String
+    var name: String
+    var pic: String
+    var remarks: String
+    var score: String
+    var year: String
+    var area: String
+    var kind: String
+    var blurb: String
+    var actor: String
+}
+
+/// 榜单页：电影榜 / 热剧榜 / 综艺榜 / 动漫榜 / 短剧榜，按站内热度排序
 final class RankViewController: UIViewController {
 
     private let aurora = AuroraBackground()
-    private let header = UIView()
-    private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
-    private let modeBar = ChipBar(style: .strong)
-    private let catBar = ChipBar(style: .soft)
-    private var collectionView: UICollectionView!
-    private let emptyLabel = UILabel()
+    private let catBar = TextTabBar()
+    private let note = UILabel()
+    private let modeBox = UIView()
+    private let verticalTag = UILabel()
+    private let horizontalTag = UILabel()
+    private let table = UITableView(frame: .zero, style: .plain)
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    private var categories: [Category] = []
-    private var catIndex = 0
-    private var mode = 0
-    private var items: [VodItem] = []
+    private let plan: [(String, String)] = [("电影榜", "1"), ("热剧榜", "2"), ("综艺榜", "3"),
+                                            ("动漫榜", "4"), ("短剧榜", "5")]
+    private var typeIndex = 0
+    private var landscape = false
+    private var items: [RankItem] = []
+    private var page = 1
+    private var loading = false
+    private var hasMore = true
     private var token = 0
+    private var started = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
-        buildUI()
-        loadTypes()
+        build()
         NotificationCenter.default.addObserver(self, selector: #selector(onScrollTop),
-                                               name: .nnScrollToTop, object: nil)
+                                              name: .nnScrollToTop, object: nil)
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
 
     @objc private func onScrollTop() {
-        let top = -collectionView.adjustedContentInset.top
-        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
+        table.setContentOffset(CGPoint(x: 0, y: 0), animated: true)
     }
 
-    @objc private func onPullRefresh() {
-        fetch()
-    }
-
-    private func buildUI() {
+    private func build() {
         aurora.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(aurora)
 
-        header.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(header)
-
-        titleLabel.text = "榜单"
-        titleLabel.font = Theme.font(23, .heavy)
-        titleLabel.textColor = .white
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(titleLabel)
-
-        subtitleLabel.text = "站内热度与口碑排行"
-        subtitleLabel.font = Theme.font(11)
-        subtitleLabel.textColor = UIColor(white: 1, alpha: 0.45)
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(subtitleLabel)
-
-        modeBar.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(modeBar)
-        modeBar.setItems(["热播榜", "评分榜"], selected: 0)
-        modeBar.onSelect = { [weak self] idx in
-            self?.mode = idx
-            self?.fetch()
-        }
-
         catBar.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(catBar)
+        view.addSubview(catBar)
+        catBar.setItems(plan.map { $0.0 }, selected: 0)
         catBar.onSelect = { [weak self] idx in
-            self?.catIndex = idx
-            self?.fetch()
+            guard let self = self, idx != self.typeIndex || !self.started else { return }
+            self.typeIndex = idx
+            self.reload()
         }
 
-        let layout = UICollectionViewFlowLayout()
-        layout.minimumInteritemSpacing = 12
-        layout.minimumLineSpacing = 18
-        layout.sectionInset = UIEdgeInsets(top: 14, left: 14, bottom: 110, right: 14)
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        collectionView.backgroundColor = .clear
-        collectionView.showsVerticalScrollIndicator = false
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        collectionView.register(GridCell.self, forCellWithReuseIdentifier: GridCell.reuseID)
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(collectionView)
+        note.text = "根据当前热度整理 不定时更新"
+        note.font = Theme.font(15, .semibold)
+        note.textColor = .white
+        note.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(note)
 
-        let rc = UIRefreshControl()
-        rc.tintColor = UIColor(white: 1, alpha: 0.5)
-        rc.addTarget(self, action: #selector(onPullRefresh), for: .valueChanged)
-        collectionView.refreshControl = rc
+        modeBox.backgroundColor = UIColor(white: 1, alpha: 0.10)
+        modeBox.layer.cornerRadius = 17
+        modeBox.layer.cornerCurve = .continuous
+        modeBox.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(modeBox)
 
-        emptyLabel.text = "这里还没有上榜内容"
-        emptyLabel.font = Theme.font(12.5)
-        emptyLabel.textColor = Theme.faint
-        emptyLabel.textAlignment = .center
-        emptyLabel.numberOfLines = 0
-        emptyLabel.isHidden = true
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyLabel)
+        for (tag, title) in [(verticalTag, "竖图"), (horizontalTag, "横图")] {
+            tag.text = title
+            tag.textAlignment = .center
+            tag.font = Theme.font(13, .semibold)
+            tag.isUserInteractionEnabled = true
+            tag.layer.cornerRadius = 14
+            tag.layer.cornerCurve = .continuous
+            tag.clipsToBounds = true
+            tag.translatesAutoresizingMaskIntoConstraints = false
+            modeBox.addSubview(tag)
+            tag.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(modeTap(_:))))
+        }
+        paintMode()
+
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
+        table.showsVerticalScrollIndicator = false
+        table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 110, right: 0)
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = 210
+        table.register(RankCardCell.self, forCellReuseIdentifier: RankCardCell.reuseID)
+        table.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(table)
 
         spinner.color = UIColor(white: 1, alpha: 0.6)
         spinner.hidesWhenStopped = true
@@ -111,144 +113,348 @@ final class RankViewController: UIViewController {
             aurora.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             aurora.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            catBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
+            catBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            catBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            catBar.heightAnchor.constraint(equalToConstant: 46),
 
-            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 18),
-            titleLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 6),
+            note.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            note.topAnchor.constraint(equalTo: catBar.bottomAnchor, constant: 16),
 
-            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor, constant: 1),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -16),
+            modeBox.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            modeBox.centerYAnchor.constraint(equalTo: note.centerYAnchor),
+            modeBox.widthAnchor.constraint(equalToConstant: 108),
+            modeBox.heightAnchor.constraint(equalToConstant: 34),
 
-            modeBar.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
-            modeBar.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            modeBar.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            modeBar.heightAnchor.constraint(equalToConstant: 38),
+            verticalTag.leadingAnchor.constraint(equalTo: modeBox.leadingAnchor, constant: 3),
+            verticalTag.centerYAnchor.constraint(equalTo: modeBox.centerYAnchor),
+            verticalTag.widthAnchor.constraint(equalToConstant: 50),
+            verticalTag.heightAnchor.constraint(equalToConstant: 28),
 
-            catBar.topAnchor.constraint(equalTo: modeBar.bottomAnchor, constant: 4),
-            catBar.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            catBar.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            catBar.heightAnchor.constraint(equalToConstant: 34),
+            horizontalTag.trailingAnchor.constraint(equalTo: modeBox.trailingAnchor, constant: -3),
+            horizontalTag.centerYAnchor.constraint(equalTo: modeBox.centerYAnchor),
+            horizontalTag.widthAnchor.constraint(equalToConstant: 50),
+            horizontalTag.heightAnchor.constraint(equalToConstant: 28),
 
-            header.bottomAnchor.constraint(equalTo: catBar.bottomAnchor),
+            note.trailingAnchor.constraint(lessThanOrEqualTo: modeBox.leadingAnchor, constant: -8),
 
-            collectionView.topAnchor.constraint(equalTo: header.bottomAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            table.topAnchor.constraint(equalTo: note.bottomAnchor, constant: 12),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            spinner.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 50)
+            spinner.topAnchor.constraint(equalTo: table.topAnchor, constant: 40)
         ])
+
+        reload()
     }
 
-    // MARK: - 数据
-
-    private func loadTypes() {
-        spinner.startAnimating()
-        API.shared.get("/types") { [weak self] obj in
-            guard let self = self else { return }
-            let arr = obj?["data"] as? [[String: Any]] ?? []
-            guard !arr.isEmpty else {
-                self.spinner.stopAnimating()
-                self.emptyLabel.text = "网络异常，稍后再试"
-                self.emptyLabel.isHidden = false
-                return
-            }
-            self.categories = arr.map { t in
-                var ext: [String: String] = [:]
-                if let e = t["type_extend"] as? [String: Any] {
-                    for (k, v) in e { ext[k] = API.text(v) }
-                }
-                return Category(id: API.text(t["type_id"]),
-                                name: API.text(t["type_name"]),
-                                ext: ext)
-            }
-            self.catBar.setItems(self.categories.map { $0.name }, selected: self.catIndex)
-            self.fetch()
+    private func paintMode() {
+        for (tag, on) in [(verticalTag, !landscape), (horizontalTag, landscape)] {
+            tag.textColor = on ? .black : UIColor(white: 1, alpha: 0.6)
+            tag.backgroundColor = on ? Theme.green : .clear
+            tag.font = Theme.font(13, on ? .bold : .semibold)
         }
     }
 
-    private func fetch() {
-        guard catIndex < categories.count else { return }
+    @objc private func modeTap(_ g: UITapGestureRecognizer) {
+        let want = (g.view === horizontalTag)
+        guard want != landscape else { return }
+        landscape = want
+        paintMode()
+        table.reloadData()
+    }
+
+    private func reload() {
+        token += 1
+        page = 1
+        loading = false
+        hasMore = true
+        items.removeAll()
+        table.reloadData()
+        loadPage()
+    }
+
+    private func loadPage() {
+        guard !loading, hasMore else { return }
+        loading = true
         token += 1
         let my = token
-        let tid = Query.encode(categories[catIndex].id)
-        let extra = mode == 0 ? "&order=hot" : ""
-
+        let current = page
+        let tid = plan[min(typeIndex, plan.count - 1)].1
         spinner.startAnimating()
-        emptyLabel.isHidden = true
-        items.removeAll()
-        collectionView.reloadData()
-
-        var collected: [VodItem] = []
-        var finished = 0
-
-        for p in 1...2 {
-            let path = "/list?area=&class=&year=&lang=&page=\(p)&type_id=\(tid)" + extra
-            API.shared.get(path) { [weak self] obj in
-                guard let self = self, my == self.token else { return }
-                finished += 1
-                if let arr = obj?["data"] as? [[String: Any]] {
-                    collected += arr.map { v in
-                        VodItem(id: API.text(v["vod_id"]),
+        let path = "/list?area=&class=&year=&lang=&page=\(current)&type_id=\(Query.encode(tid))&order=hot"
+        API.shared.get(path) { [weak self] obj in
+            guard let self = self, my == self.token else { return }
+            self.loading = false
+            self.spinner.stopAnimating()
+            guard let obj = obj, let arr = obj["data"] as? [[String: Any]] else { return }
+            let list = arr.map { v -> RankItem in
+                var blurb = API.text(v["vod_blurb"])
+                if blurb.isEmpty {
+                    blurb = API.text(v["vod_content"])
+                        .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                }
+                return RankItem(id: API.text(v["vod_id"]),
                                 name: API.text(v["vod_name"]),
                                 pic: API.text(v["vod_pic"]),
                                 remarks: API.text(v["vod_remarks"]),
-                                score: API.text(v["vod_douban_score"]))
-                    }
-                }
-                if finished == 2 {
-                    self.apply(collected)
-                }
+                                score: API.text(v["vod_douban_score"]),
+                                year: API.text(v["vod_year"]),
+                                area: API.text(v["vod_area"]),
+                                kind: API.text(v["vod_class"]),
+                                blurb: blurb.trimmingCharacters(in: .whitespacesAndNewlines),
+                                actor: API.text(v["vod_actor"]))
             }
+            self.items += list
+            self.page = current + 1
+            self.hasMore = list.count >= 12
+            self.started = true
+            self.table.reloadData()
         }
-    }
-
-    private func apply(_ list: [VodItem]) {
-        spinner.stopAnimating()
-        collectionView.refreshControl?.endRefreshing()
-        var out = list
-        if mode == 1 {
-            out.sort { (Double($0.score) ?? -1) > (Double($1.score) ?? -1) }
-        }
-        var seen = Set<String>()
-        out = out.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
-        items = Array(out.prefix(30))
-        collectionView.reloadData()
-        emptyLabel.isHidden = !items.isEmpty
-        let name = catIndex < categories.count ? categories[catIndex].name : ""
-        subtitleLabel.text = (mode == 0 ? "按站内热度排序" : "按评分排序") + " · \(name) · \(items.count) 部"
     }
 }
 
-extension RankViewController: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+extension RankViewController: UITableViewDataSource, UITableViewDelegate {
 
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         return items.count
     }
 
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: GridCell.reuseID, for: indexPath) as! GridCell
-        cell.bind(items[indexPath.item], rank: indexPath.item + 1)
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: RankCardCell.reuseID, for: indexPath) as! RankCardCell
+        cell.bind(items[indexPath.row], rank: indexPath.row + 1, landscape: landscape)
         return cell
     }
 
-    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
-                        sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let w = collectionView.bounds.width
-        let itemW = floor((w - 28 - 24) / 3)
-        return CGSize(width: itemW, height: floor(itemW * 1.5) + 46)
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let item = items[indexPath.item]
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let item = items[indexPath.row]
         let vc = DetailViewController(vodId: item.id, fallbackName: item.name, fallbackPic: item.pic)
         navigationController?.pushViewController(vc, animated: true)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let total = scrollView.contentSize.height
+        if total > 0 && scrollView.contentOffset.y + scrollView.bounds.height > total - 700 {
+            loadPage()
+        }
+    }
+}
+
+/// 榜单卡片：排名角标 + 海报 + 标题 + 标签 + 简介 + 主演
+final class RankCardCell: UITableViewCell {
+
+    static let reuseID = "RankCardCell"
+
+    private let card = UIView()
+    private let thumb = UIImageView()
+    private let fade = GradientView(colors: [UIColor(white: 0, alpha: 0), UIColor(white: 0, alpha: 0.85)])
+    private let remark = UILabel()
+    private let rankBox = UILabel()
+    private let nameLabel = UILabel()
+    private let flame = UIImageView()
+    private let tagRow = UIStackView()
+    private let desc = UILabel()
+    private let actors = UILabel()
+    private var thumbWidth: NSLayoutConstraint?
+    private var thumbHeight: NSLayoutConstraint?
+    private var currentKey = ""
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        selectionStyle = .none
+        contentView.backgroundColor = .clear
+
+        card.backgroundColor = UIColor(white: 1, alpha: 0.055)
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(card)
+
+        thumb.contentMode = .scaleAspectFill
+        thumb.clipsToBounds = true
+        thumb.backgroundColor = Theme.surface
+        thumb.layer.cornerRadius = 10
+        thumb.layer.cornerCurve = .continuous
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(thumb)
+
+        fade.layer.cornerRadius = 10
+        fade.layer.cornerCurve = .continuous
+        fade.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        fade.clipsToBounds = true
+        fade.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(fade)
+
+        remark.font = Theme.font(11, .medium)
+        remark.textColor = .white
+        remark.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(remark)
+
+        rankBox.font = Theme.numFont(13, .heavy)
+        rankBox.textColor = .black
+        rankBox.textAlignment = .center
+        rankBox.layer.cornerRadius = 9
+        rankBox.layer.cornerCurve = .continuous
+        rankBox.clipsToBounds = true
+        rankBox.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(rankBox)
+
+        nameLabel.font = Theme.font(17, .bold)
+        nameLabel.textColor = .white
+        nameLabel.numberOfLines = 2
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(nameLabel)
+
+        flame.image = UIImage(systemName: "flame.fill")
+        flame.tintColor = Theme.green
+        flame.contentMode = .scaleAspectFit
+        flame.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(flame)
+
+        tagRow.axis = .horizontal
+        tagRow.spacing = 6
+        tagRow.alignment = .center
+        tagRow.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(tagRow)
+
+        desc.font = Theme.font(11.5)
+        desc.textColor = UIColor(white: 1, alpha: 0.55)
+        desc.numberOfLines = 3
+        desc.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(desc)
+
+        actors.font = Theme.font(11)
+        actors.textColor = UIColor(white: 1, alpha: 0.45)
+        actors.numberOfLines = 1
+        actors.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(actors)
+
+        thumbWidth = thumb.widthAnchor.constraint(equalToConstant: 100)
+        thumbHeight = thumb.heightAnchor.constraint(equalToConstant: 150)
+
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+
+            thumb.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            thumb.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            thumbWidth!, thumbHeight!,
+
+            fade.leadingAnchor.constraint(equalTo: thumb.leadingAnchor),
+            fade.trailingAnchor.constraint(equalTo: thumb.trailingAnchor),
+            fade.bottomAnchor.constraint(equalTo: thumb.bottomAnchor),
+            fade.heightAnchor.constraint(equalToConstant: 48),
+
+            remark.leadingAnchor.constraint(equalTo: thumb.leadingAnchor, constant: 7),
+            remark.bottomAnchor.constraint(equalTo: thumb.bottomAnchor, constant: -6),
+
+            rankBox.leadingAnchor.constraint(equalTo: thumb.leadingAnchor),
+            rankBox.topAnchor.constraint(equalTo: thumb.topAnchor),
+            rankBox.widthAnchor.constraint(equalToConstant: 30),
+            rankBox.heightAnchor.constraint(equalToConstant: 26),
+
+            nameLabel.leadingAnchor.constraint(equalTo: thumb.trailingAnchor, constant: 12),
+            nameLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            nameLabel.trailingAnchor.constraint(equalTo: flame.leadingAnchor, constant: -8),
+
+            flame.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            flame.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            flame.widthAnchor.constraint(equalToConstant: 18),
+            flame.heightAnchor.constraint(equalToConstant: 18),
+
+            tagRow.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            tagRow.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 7),
+            tagRow.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -12),
+            tagRow.heightAnchor.constraint(equalToConstant: 22),
+
+            desc.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            desc.topAnchor.constraint(equalTo: tagRow.bottomAnchor, constant: 7),
+            desc.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+
+            actors.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            actors.topAnchor.constraint(equalTo: desc.bottomAnchor, constant: 8),
+            actors.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            actors.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -12)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func bind(_ item: RankItem, rank: Int, landscape: Bool) {
+        rankBox.text = "\(rank)"
+        if rank == 1 {
+            rankBox.backgroundColor = Theme.green
+            rankBox.textColor = .black
+        } else if rank <= 3 {
+            rankBox.backgroundColor = Theme.gold
+            rankBox.textColor = .black
+        } else {
+            rankBox.backgroundColor = UIColor(white: 1, alpha: 0.16)
+            rankBox.textColor = .white
+        }
+
+        // 竖图 / 横图 两种海报比例
+        if landscape {
+            thumbWidth?.constant = 168
+            thumbHeight?.constant = 96
+            thumb.layer.cornerRadius = 8
+            fade.layer.cornerRadius = 8
+        } else {
+            thumbWidth?.constant = 100
+            thumbHeight?.constant = 150
+            thumb.layer.cornerRadius = 10
+            fade.layer.cornerRadius = 10
+        }
+
+        nameLabel.text = item.name
+        remark.text = item.remarks
+        desc.text = item.blurb
+        actors.text = item.actor.isEmpty ? "" : "主演：\(item.actor)"
+
+        for v in tagRow.arrangedSubviews {
+            tagRow.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        var tags: [(String, Bool)] = []
+        if !item.year.isEmpty { tags.append((item.year, true)) }
+        if !item.area.isEmpty { tags.append((item.area, false)) }
+        for kind in item.kind.split(separator: "/").prefix(3) {
+            let t = kind.trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty { tags.append((t, false)) }
+        }
+        for (text, hot) in tags.prefix(5) {
+            let chip = UILabel()
+            chip.text = "  \(text)  "
+            chip.font = Theme.font(11, .medium)
+            chip.textColor = hot ? .black : UIColor(white: 1, alpha: 0.78)
+            chip.backgroundColor = hot ? Theme.green : UIColor(white: 1, alpha: 0.10)
+            chip.layer.cornerRadius = 6
+            chip.layer.cornerCurve = .continuous
+            chip.clipsToBounds = true
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            tagRow.addArrangedSubview(chip)
+        }
+
+        let key = item.pic
+        guard key != currentKey else { return }
+        currentKey = key
+        if let cached = ImageStore.shared.cached(key) {
+            thumb.image = cached
+            return
+        }
+        thumb.image = nil
+        ImageStore.shared.image(for: key) { [weak self] img in
+            guard let self = self, self.currentKey == key else { return }
+            self.thumb.image = img
+        }
     }
 }
