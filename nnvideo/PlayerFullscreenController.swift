@@ -55,9 +55,7 @@ enum AppOrientation {
 
     /// 把掩码收成系统能接受的具体方向（请求里给单个方向最可靠）
     private static func concrete(_ mask: UIInterfaceOrientationMask) -> UIInterfaceOrientationMask {
-        if mask.contains(.landscape) {
-            return UIDevice.current.orientation == .landscapeLeft ? .landscapeLeft : .landscapeRight
-        }
+        if mask.contains(.landscape) { return .landscape }
         return .portrait
     }
 
@@ -67,19 +65,17 @@ enum AppOrientation {
         return now.isPortrait
     }
 
-    /// 兜底：直接改设备方向再请系统重算一次
+    /// 兜底：把所有页面的方向重新报一遍，再正式请求一次（UIDevice 改方向在 iOS16 已失效，不用）
     private static func legacyRotate(_ mask: UIInterfaceOrientationMask, scene: UIWindowScene) {
-        let target: UIInterfaceOrientation
-        if mask.contains(.landscape) {
-            target = (UIDevice.current.orientation == .landscapeLeft) ? .landscapeLeft : .landscapeRight
-        } else {
-            target = .portrait
-        }
-        UIDevice.current.setValue(NSNumber(value: target.rawValue), forKey: "orientation")
         for w in scene.windows {
             if let root = w.rootViewController { refreshStack(root) }
         }
         UIViewController.attemptRotationToDeviceOrientation()
+        DispatchQueue.main.async {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
+                report("补一次仍失败：\(err.localizedDescription)")
+            }
+        }
     }
 }
 
@@ -104,8 +100,6 @@ final class PlayerFullscreenController: UIViewController {
     private var playerCons: [NSLayoutConstraint] = []
     /// 转场结束后才允许显示关闭按钮
     private var controlsReady = false
-    /// 系统不给转屏时，用整屏旋转兜底
-    private var manualLandscape = false
 
     var onClose: ((PlayerViewController) -> Void)?
     /// 内嵌视频在窗口里的矩形，放大动画的起点
@@ -204,7 +198,6 @@ final class PlayerFullscreenController: UIViewController {
         } else {
             text += " · 无场景"
         }
-        if manualLandscape { text += " · 手动" }
         if !lastReport.isEmpty { text += "\n" + lastReport }
         debugLabel.text = text
     }
@@ -257,10 +250,10 @@ final class PlayerFullscreenController: UIViewController {
         AppOrientation.lock(.landscape)
         controlsReady = true
         updateCloseAlpha(player.controlsVisibleForHost)
-        // 万一系统怎么都不转（极少数机型），1.7 秒后自查，没转就整屏旋转兜底
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in
+        // 1.2 秒还没转过去就再要一次真转屏（不做假转）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self = self else { return }
-            if self.isStillPortrait() { self.enterManualLandscape() }
+            if self.isStillPortrait() { AppOrientation.lock(.landscape) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             UIView.animate(withDuration: 0.25) { self?.hint.alpha = 1 }
@@ -277,42 +270,8 @@ final class PlayerFullscreenController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard !manualLandscape else { return }
         stage.transform = .identity
         if stage.frame != view.bounds { stage.frame = view.bounds }
-    }
-
-    // MARK: 兜底：整屏旋转 90°
-
-    private func enterManualLandscape() {
-        guard !manualLandscape else { return }
-        manualLandscape = true
-        let b = view.bounds
-        view.layoutIfNeeded()
-        stage.transform = .identity
-        stage.bounds = CGRect(x: 0, y: 0, width: b.height, height: b.width)
-        stage.center = CGPoint(x: b.midX, y: b.midY)
-        stage.transform = CGAffineTransform(rotationAngle: .pi / 2)
-        stage.layoutIfNeeded()
-        player.view.setNeedsLayout()
-        player.view.layoutIfNeeded()
-        Log.write("manual landscape on")
-    }
-
-    private func exitManualLandscape(animated: Bool, done: (() -> Void)? = nil) {
-        guard manualLandscape else { done?(); return }
-        manualLandscape = false
-        let reset = {
-            self.stage.transform = .identity
-            self.stage.frame = self.view.bounds
-            self.stage.layoutIfNeeded()
-        }
-        if animated {
-            UIView.animate(withDuration: 0.22, animations: reset) { _ in done?() }
-        } else {
-            reset()
-            done?()
-        }
     }
 
     // MARK: 收缩退出
@@ -347,14 +306,7 @@ final class PlayerFullscreenController: UIViewController {
             }
         }
 
-        if manualLandscape {
-            exitManualLandscape(animated: true) {
-                pv.frame = self.view.bounds
-                shrink()
-            }
-        } else {
-            shrink()
-        }
+        shrink()
     }
 
     @objc private func closeTap() {
