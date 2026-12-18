@@ -1090,6 +1090,13 @@ final class DetailViewController: UIViewController {
             // 收缩目标按当下的布局算（此刻还是横屏）
             let box = self.playerBox.convert(self.playerBox.bounds, to: self.view.window)
             host.zoomOut(to: box) {
+                // 先把最后一帧冻结成快照贴在视频框里，抵消回收+转屏过程中的闪黑
+                let snap = player.view.snapshotView(afterScreenUpdates: true)
+                if let snap = snap {
+                    snap.frame = self.playerBox.bounds
+                    snap.isUserInteractionEnabled = false
+                    self.playerBox.addSubview(snap)
+                }
                 if player.parent != nil {
                     player.willMove(toParent: nil)
                     player.removeFromParent()
@@ -1098,7 +1105,16 @@ final class DetailViewController: UIViewController {
                     // 退出全屏后放开方向，回到“跟着手机走”
                     AppOrientation.lock(.allButUpsideDown)
                     self.attachInline(player)
+                    player.view.alpha = 0
                     self.showPlayerBox(true)
+                    // 等系统转回竖屏、视频重新铺好之后再揭开，避免中间露白/闪一下
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                        UIView.animate(withDuration: 0.18) {
+                            player.view.alpha = 1
+                        } completion: { _ in
+                            snap?.removeFromSuperview()
+                        }
+                    }
                 }
             }
         }
