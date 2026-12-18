@@ -1092,6 +1092,8 @@ final class DetailViewController: UIViewController {
                 }
             }
         }
+        // 先把方向放开，保证呈现动画期间顶层页面就报横屏
+        AppOrientation.lock(.landscape)
         present(host, animated: false) {
             host.zoomIn()
         }
