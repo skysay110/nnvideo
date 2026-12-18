@@ -16,8 +16,28 @@ enum ScrollMemory {
     }
 }
 
+/// 可点击的文字标签（筛选条件用）
+final class TapLabel: UILabel {
+
+    var onTap: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = true
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(fire)))
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func fire() {
+        onTap?()
+    }
+}
+
 /// 一个分类 = 一个独立页面：自己的筛选条件、列表数据、滚动位置
-final class CategoryPageView: UIView {
+final class CategoryPageView: UIView, HomePageView {
 
     var onOpenVod: ((VodItem) -> Void)?
     var onStats: ((Int) -> Void)?
@@ -62,7 +82,7 @@ final class CategoryPageView: UIView {
         addSubview(filterScroll)
 
         filterStack.axis = .vertical
-        filterStack.spacing = 4
+        filterStack.spacing = 0
         filterStack.translatesAutoresizingMaskIntoConstraints = false
         filterScroll.addSubview(filterStack)
 
@@ -142,54 +162,83 @@ final class CategoryPageView: UIView {
             filterStack.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
-        picked.removeAll()
+
+        var rows = 0
+        // 排序行（无标题）：最新 / 最热
+        filterStack.addArrangedSubview(makeFilterRow(title: nil, key: "order",
+                                                    values: ["最新", "最热"],
+                                                    mapping: ["最新": "", "最热": "hot"]))
+        rows += 1
 
         let ext = category.ext
         let dims: [(String, String)] = [("class", "类型"), ("area", "地区"), ("year", "年份"), ("lang", "语言")]
-        var rows = 0
         for (key, title) in dims {
             let raw = ext[key] ?? ""
             let values = raw.split(separator: ",")
                 .map { String($0).trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             if values.isEmpty { continue }
-            filterStack.addArrangedSubview(makeFilterRow(title: title, key: key, values: values))
+            filterStack.addArrangedSubview(makeFilterRow(title: title, key: key, values: values, mapping: nil))
             rows += 1
         }
-        let h = rows == 0 ? 0 : CGFloat(rows) * 34 + CGFloat(rows - 1) * 4 + 6
-        filterHeight?.constant = h
+        filterHeight?.constant = CGFloat(rows) * 40
     }
 
-    private func makeFilterRow(title: String, key: String, values: [String]) -> UIView {
+    private func makeFilterRow(title: String?, key: String, values: [String],
+                               mapping: [String: String]?) -> UIView {
         let box = UIView()
         box.translatesAutoresizingMaskIntoConstraints = false
 
-        let lab = UILabel()
-        lab.text = title
-        lab.font = Theme.font(11)
-        lab.textColor = UIColor(white: 1, alpha: 0.36)
-        lab.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(lab)
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(scroll)
 
-        let bar = ChipBar(style: .soft)
-        box.addSubview(bar)
-        bar.setItems(["全部"] + values, selected: 0)
-        bar.onSelect = { [weak self] idx in
-            guard let self = self else { return }
-            self.picked[key] = idx == 0 ? "" : values[idx - 1]
-            self.resetAndLoad()
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = 19
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(row)
+
+        if let title = title {
+            let lab = UILabel()
+            lab.text = title
+            lab.font = Theme.font(13.5, .bold)
+            lab.textColor = Theme.green
+            row.addArrangedSubview(lab)
+            row.setCustomSpacing(15, after: lab)
+        }
+
+        let current = picked[key] ?? ""
+        for v in values {
+            let actual = mapping?[v] ?? v
+            let on = (actual == current)
+            let lab = TapLabel()
+            lab.text = v
+            lab.font = Theme.font(on ? 15.5 : 15, on ? .semibold : .regular)
+            lab.textColor = on ? Theme.green : UIColor(white: 1, alpha: 0.82)
+            lab.onTap = { [weak self] in
+                guard let self = self else { return }
+                self.picked[key] = actual
+                self.rebuildFilters()
+                self.resetAndLoad()
+            }
+            row.addArrangedSubview(lab)
         }
 
         NSLayoutConstraint.activate([
-            box.heightAnchor.constraint(equalToConstant: 34),
-            lab.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16),
-            lab.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            lab.widthAnchor.constraint(equalToConstant: 28),
+            box.heightAnchor.constraint(equalToConstant: 40),
 
-            bar.leadingAnchor.constraint(equalTo: lab.trailingAnchor),
-            bar.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            bar.topAnchor.constraint(equalTo: box.topAnchor),
-            bar.bottomAnchor.constraint(equalTo: box.bottomAnchor)
+            scroll.topAnchor.constraint(equalTo: box.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+
+            row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+            row.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor)
         ])
         return box
     }
@@ -198,7 +247,7 @@ final class CategoryPageView: UIView {
 
     private var memoryKey: String {
         var sig = category.id
-        for k in ["class", "area", "year", "lang"] {
+        for k in ["order", "class", "area", "year", "lang"] {
             sig += "|" + (picked[k] ?? "")
         }
         return sig
@@ -223,7 +272,8 @@ final class CategoryPageView: UIView {
         let cls = Query.encode(picked["class"] ?? "")
         let year = Query.encode(picked["year"] ?? "")
         let lang = Query.encode(picked["lang"] ?? "")
-        return "/list?area=\(area)&class=\(cls)&year=\(year)&lang=\(lang)&page=\(page)&type_id=\(Query.encode(category.id))"
+        let order = (picked["order"] ?? "") == "hot" ? "&order=hot" : ""
+        return "/list?area=\(area)&class=\(cls)&year=\(year)&lang=\(lang)&page=\(page)&type_id=\(Query.encode(category.id))\(order)"
     }
 
     private func resetAndLoad() {

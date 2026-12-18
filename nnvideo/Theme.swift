@@ -17,6 +17,8 @@ enum Theme {
     static let silver = UIColor(red: 0.78, green: 0.80, blue: 0.86, alpha: 1)
     static let bronze = UIColor(red: 0.85, green: 0.55, blue: 0.32, alpha: 1)
     static let mint = UIColor(red: 0.20, green: 0.84, blue: 0.72, alpha: 1)
+    /// 首页品牌绿（分类选中、筛选选中、悬浮按钮）
+    static let green = UIColor(red: 0.35, green: 0.91, blue: 0.24, alpha: 1)
 
     static let brandColors: [UIColor] = [UIColor(red: 1.0, green: 0.176, blue: 0.333, alpha: 1),
                                          UIColor(red: 0.588, green: 0.353, blue: 1.0, alpha: 1)]

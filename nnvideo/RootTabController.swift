@@ -15,9 +15,9 @@ final class RootTabController: UITabBarController {
         buildTabs()
 
         // 不自定义 appearance，交给系统原生材质（iOS 26 即液态玻璃）
-        // 选中项用品牌色，未选中用半透明白，靠系统给选中态上色
-        tabBar.tintColor = Theme.accent
-        tabBar.unselectedItemTintColor = UIColor(white: 1, alpha: 0.5)
+        // 选中项用首页品牌绿，未选中用半透明白
+        tabBar.tintColor = Theme.green
+        tabBar.unselectedItemTintColor = UIColor(white: 1, alpha: 0.48)
         tabBar.isTranslucent = true
     }
 
@@ -38,6 +38,9 @@ final class RootTabController: UITabBarController {
             nav.tabBarItem = UITabBarItem(title: cfg.1,
                                           image: UIImage(systemName: cfg.2),
                                           tag: i)
+            if cfg.1 == "历史" {
+                nav.tabBarItem.badgeValue = "10"
+            }
             stack.append(nav)
         }
         viewControllers = stack
