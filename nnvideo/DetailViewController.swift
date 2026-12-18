@@ -206,6 +206,14 @@ final class DetailViewController: UIViewController {
         }
     }
 
+    /// 从详情页退出去时一定要把方向收回竖屏，避免把别的页面留在横屏
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || navigationController?.isBeingDismissed == true {
+            AppOrientation.lock(.portrait)
+        }
+    }
+
     @objc private func goBack() {
         navigationController?.popViewController(animated: true)
     }
@@ -1062,61 +1070,29 @@ final class DetailViewController: UIViewController {
         host.startFrame = startRect
         host.onClose = { [weak self, weak host] player in
             guard let self = self, let host = host else { return }
-            // 先让系统转回竖屏（跟着系统转场动画），转完再从全屏收缩回内嵌位置
-            host.onRotatedToPortrait = { [weak self, weak host] in
-                guard let self = self, let host = host else { return }
-                self.exitFullscreen(host: host, player: player)
-            }
-            host.prepareExit()
+            self.exitFullscreen(host: host, player: player)
         }
         present(host, animated: false) {
             host.zoomIn()
         }
     }
 
+    /// 退全屏：立刻把视频放回内嵌框，同时请系统转回竖屏（不等待、不飘）
     private func exitFullscreen(host: PlayerFullscreenController, player: PlayerViewController) {
-        // 先把详情页按竖屏摆好（不带动画），收缩目标和最终位置才能严丝合缝
+        // 一按就转回竖屏，避免停留横屏时切到别的页面
+        AppOrientation.lock(.portrait)
+
+        _ = host.releasePlayer()
+
         playerVisible = true
         playerBox.isHidden = false
         if let c = playerHeightC { c.constant = playerBoxHeight }
         view.layoutIfNeeded()
 
-        let box = playerBox.convert(playerBox.bounds, to: view.window)
-
-        host.zoomOut(to: box) {
-            // 用此刻真实的视频框再对一次位，保证交接时位置一点不差（否则会“闪一下过去”）
-            self.view.layoutIfNeeded()
-            let real = self.playerBox.convert(self.playerBox.bounds, to: self.view.window)
-            if abs(real.minX - box.minX) > 0.5 || abs(real.minY - box.minY) > 0.5
-                || abs(real.width - box.width) > 0.5 || abs(real.height - box.height) > 0.5 {
-                host.snapPlayer(to: real)
-            }
-            // 冻结最后一帧，盖住“播放器被摘下来 → 重新贴回去”这一下
-            let snap = player.view.snapshotView(afterScreenUpdates: false)
-            if let snap = snap {
-                snap.isUserInteractionEnabled = false
-                snap.translatesAutoresizingMaskIntoConstraints = false
-                self.playerBox.addSubview(snap)
-                NSLayoutConstraint.activate([
-                    snap.topAnchor.constraint(equalTo: self.playerBox.topAnchor),
-                    snap.leadingAnchor.constraint(equalTo: self.playerBox.leadingAnchor),
-                    snap.trailingAnchor.constraint(equalTo: self.playerBox.trailingAnchor),
-                    snap.bottomAnchor.constraint(equalTo: self.playerBox.bottomAnchor)
-                ])
-            }
-            if player.parent != nil {
-                player.willMove(toParent: nil)
-                player.removeFromParent()
-            }
-            host.dismiss(animated: false) {
-                self.attachInline(player)
-                if let snap = snap { self.playerBox.bringSubviewToFront(snap) }
-                // 直接揭开，不做淡入：淡入会在中间露出播放器还没画好的黑帧
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    snap?.removeFromSuperview()
-                }
-            }
-        }
+        // 直接贴回原位，没有收缩动画，也不会动画结束再闪一下
+        attachInline(player)
+        showPlayerBox(true)
+        host.dismiss(animated: false, completion: nil)
     }
 
     /// 收起播放器

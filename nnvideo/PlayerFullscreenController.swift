@@ -359,6 +359,19 @@ final class PlayerFullscreenController: UIViewController {
     // MARK: 收缩退出
 
     /// 收回到目标矩形后回调（由详情页负责 remove / dismiss / 重新嵌回）
+    /// 立刻把播放器摘下来交还（不转屏、不收缩动画）
+    @discardableResult
+    func releasePlayer() -> PlayerViewController {
+        let p = player
+        NSLayoutConstraint.deactivate(playerCons)
+        p.view.removeFromSuperview()
+        if p.parent === self {
+            p.willMove(toParent: nil)
+            p.removeFromParent()
+        }
+        return p
+    }
+
     /// 把视频瞬间摆到指定矩形（窗口坐标），不做动画
     func snapPlayer(to windowRect: CGRect) {
         guard let pv = player.view else { return }

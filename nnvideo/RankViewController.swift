@@ -121,6 +121,13 @@ final class RankViewController: UIViewController {
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
 
+        // 左右滑动切榜，和首页一样
+        for dir in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let g = UISwipeGestureRecognizer(target: self, action: #selector(swipeTab(_:)))
+            g.direction = dir
+            table.addGestureRecognizer(g)
+        }
+
         spinner.color = UIColor(white: 1, alpha: 0.6)
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
@@ -167,6 +174,21 @@ final class RankViewController: UIViewController {
         ])
 
         showTab()
+    }
+
+    @objc private func swipeTab(_ g: UISwipeGestureRecognizer) {
+        let step = g.direction == .left ? 1 : -1
+        let next = typeIndex + step
+        guard next >= 0, next < plan.count else { return }
+        saveTab(currentKey)
+        typeIndex = next
+        catBar.select(next)
+        showTab()
+        // 轻微滑入，提示已经切榜
+        table.transform = CGAffineTransform(translationX: CGFloat(step) * 46, y: 0)
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+            self.table.transform = .identity
+        }
     }
 
     private func paintMode() {

@@ -267,10 +267,11 @@ extension MainViewController: UIScrollViewDelegate {
         let idx = Int(round(pager.contentOffset.x / w))
         if idx >= 0, idx < tabs.count {
             _ = ensurePage(idx)
-            // 滑到哪个分类，分类条就跟到哪个（之前只在停下时同步，容易对不上）
-            if idx != typeIndex, !programmatic {
+            // 滑到哪个分类，分类条就跟到哪个
+            if catBar.selectedIndex != idx {
                 typeIndex = idx
                 catBar.select(idx)
+                (pages[idx] as? HomePageView)?.start()
             }
         }
     }
