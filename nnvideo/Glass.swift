@@ -67,18 +67,14 @@ class GlassView: UIView {
         clip.backgroundColor = UIColor(white: 1, alpha: 0.02)
         addSubview(clip)
 
-        if #available(iOS 26.0, *) {
-            var style: UIGlassEffect.Style = .regular
-            if case .clear = tone { style = .clear }
-            blur.effect = UIGlassEffect(style: style)
-            blur.layer.cornerRadius = radius
-            blur.layer.cornerCurve = .continuous
-            blur.clipsToBounds = true
-            usesSystemGlass = true
-            GlassRuntime.usesSystemGlass = true
-        } else {
-            blur.effect = UIBlurEffect(style: tone.blurStyle)
-        }
+        var style: UIGlassEffect.Style = .regular
+        if case .clear = tone { style = .clear }
+        blur.effect = UIGlassEffect(style: style)
+        blur.layer.cornerRadius = radius
+        blur.layer.cornerCurve = .continuous
+        blur.clipsToBounds = true
+        usesSystemGlass = true
+        GlassRuntime.usesSystemGlass = true
         blur.isUserInteractionEnabled = false
         blur.translatesAutoresizingMaskIntoConstraints = false
         clip.addSubview(blur)

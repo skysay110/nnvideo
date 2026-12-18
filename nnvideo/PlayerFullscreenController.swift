@@ -10,36 +10,23 @@ enum AppOrientation {
 
     static func lock(_ mask: UIInterfaceOrientationMask) {
         forced = mask
-        if #available(iOS 16.0, *) {
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
-            guard let scene = scene else { return }
-            for w in scene.windows {
-                guard let root = w.rootViewController else { continue }
-                refreshStack(root)
-            }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
-                Log.write("rotate fail \(err)")
-            }
-            UIViewController.attemptRotationToDeviceOrientation()
-        } else {
-            let value: Int
-            switch mask {
-            case .landscape: value = UIInterfaceOrientation.landscapeRight.rawValue
-            case .portraitUpsideDown: value = UIInterfaceOrientation.portraitUpsideDown.rawValue
-            default: value = UIInterfaceOrientation.portrait.rawValue
-            }
-            UIDevice.current.setValue(value, forKey: "orientation")
-            UIViewController.attemptRotationToDeviceOrientation()
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let scene = scene else { return }
+        for w in scene.windows {
+            guard let root = w.rootViewController else { continue }
+            refreshStack(root)
         }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
+            Log.write("rotate fail \(err)")
+        }
+        UIViewController.attemptRotationToDeviceOrientation()
     }
 }
 
 /// 让整条控制器链重新询问支持方向（含 tab/nav/模态）
 private func refreshStack(_ vc: UIViewController) {
-    if #available(iOS 16.0, *) {
-        vc.setNeedsUpdateOfSupportedInterfaceOrientations()
-    }
+    vc.setNeedsUpdateOfSupportedInterfaceOrientations()
     for child in vc.children { refreshStack(child) }
     if let presented = vc.presentedViewController { refreshStack(presented) }
 }

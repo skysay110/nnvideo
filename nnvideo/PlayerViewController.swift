@@ -1053,9 +1053,7 @@ final class PlayerViewController: UIViewController {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         if pip == nil {
             pip = AVPictureInPictureController(playerLayer: layerView.playerLayer)
-            if #available(iOS 14.2, *) {
-                pip?.canStartPictureInPictureAutomaticallyFromInline = true
-            }
+            pip?.canStartPictureInPictureAutomaticallyFromInline = true
         }
     }
 
