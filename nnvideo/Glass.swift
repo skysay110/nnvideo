@@ -1,5 +1,10 @@
 import UIKit
 
+/// 运行时记录：当前是否真的在用系统液态玻璃（用于界面自检显示）
+enum GlassRuntime {
+    static var usesSystemGlass = false
+}
+
 enum GlassTone {
     case regular
     case clear
@@ -66,7 +71,11 @@ class GlassView: UIView {
             var style: UIGlassEffect.Style = .regular
             if case .clear = tone { style = .clear }
             blur.effect = UIGlassEffect(style: style)
+            blur.layer.cornerRadius = radius
+            blur.layer.cornerCurve = .continuous
+            blur.clipsToBounds = true
             usesSystemGlass = true
+            GlassRuntime.usesSystemGlass = true
         } else {
             blur.effect = UIBlurEffect(style: tone.blurStyle)
         }
@@ -119,30 +128,28 @@ class GlassView: UIView {
     }
 
     private func applyTone() {
-        // 系统液态玻璃自带边缘光与折射，自绘的 tint/高光/描边要退到次要位置
-        let k: CGFloat = usesSystemGlass ? 0.5 : 1.0
-        tint.colors = [UIColor(white: 1, alpha: tone.tintTop * k).cgColor,
-                       UIColor(white: 1, alpha: tone.tintBottom * k).cgColor]
-        sheen.colors = [UIColor(white: 1, alpha: usesSystemGlass ? 0.05 : 0.13).cgColor,
-                        UIColor(white: 1, alpha: 0.0).cgColor]
-        edge.isHidden = usesSystemGlass
         if usesSystemGlass {
-            // 深色玻璃在官方材质上再压一层暗色，保持 App 的暗色调性
-            let dark: CGFloat = {
-                switch tone {
-                case .dark: return 0.30
-                case .regular: return 0.16
-                case .clear: return 0.08
-                }
-            }()
-            clip.backgroundColor = UIColor(white: 0, alpha: dark)
+            // 系统液态玻璃：不要在自己身上再压底色/高光/描边，否则会盖掉系统的折射和边缘光
+            clip.backgroundColor = .clear
+            tint.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor]
+            sheen.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor]
+            edge.isHidden = true
+            layer.shadowOpacity = 0.26
+            layer.shadowRadius = 16
+            layer.shadowOffset = CGSize(width: 0, height: 8)
+            return
         }
+        tint.colors = [UIColor(white: 1, alpha: tone.tintTop).cgColor,
+                       UIColor(white: 1, alpha: tone.tintBottom).cgColor]
+        sheen.colors = [UIColor(white: 1, alpha: 0.13).cgColor,
+                        UIColor(white: 1, alpha: 0.0).cgColor]
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
         tint.frame = clip.bounds
         sheen.frame = clip.bounds
         let line = max(0.6, 1.0 / UIScreen.main.scale)

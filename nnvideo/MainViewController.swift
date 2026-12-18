@@ -168,7 +168,8 @@ final class MainViewController: UIViewController {
                                 ext: ext)
             }
             self.catBar.setItems(self.categories.map { $0.name }, selected: 0)
-            self.hintLabel.text = "左右滑动切换分类 · 共 \(self.categories.count) 个频道"
+            let glassTag = GlassRuntime.usesSystemGlass ? "系统液态玻璃" : "兼容玻璃"
+            self.hintLabel.text = "共 \(self.categories.count) 个频道 · 左右滑动 · \(glassTag)"
 
             var start = 0
             for (i, c) in self.categories.enumerated() where c.name.contains("吃瓜") {
