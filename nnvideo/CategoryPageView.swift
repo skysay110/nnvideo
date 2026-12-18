@@ -31,6 +31,11 @@ final class TapLabel: UILabel {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// 字号不变，只扩大可点范围
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -6, dy: -11).contains(point)
+    }
+
     @objc private func fire() {
         onTap?()
     }
@@ -137,7 +142,7 @@ final class CategoryPageView: UIView, HomePageView {
             filterStack.bottomAnchor.constraint(equalTo: filterScroll.bottomAnchor),
             filterStack.widthAnchor.constraint(equalTo: filterScroll.widthAnchor),
 
-            collectionView.topAnchor.constraint(equalTo: topAnchor),
+            collectionView.topAnchor.constraint(equalTo: filterScroll.bottomAnchor),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -185,7 +190,6 @@ final class CategoryPageView: UIView, HomePageView {
             rows += 1
         }
         filterHeight?.constant = CGFloat(rows) * 40
-        collectionView.contentInset.top = CGFloat(rows) * 40
         bringSubviewToFront(filterScroll)
     }
 
@@ -287,7 +291,7 @@ final class CategoryPageView: UIView, HomePageView {
         hasMore = true
         page = 1
         items.removeAll()
-        collectionView.setContentOffset(.zero, animated: false)
+        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
         emptyLabel.isHidden = true
         collectionView.reloadData()
         spinner.startAnimating()
@@ -398,10 +402,6 @@ extension CategoryPageView: UICollectionViewDataSource, UICollectionViewDelegate
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView == collectionView else { return }
-        // 筛选行跟随列表一起往上滑走
-        let h = filterHeight?.constant ?? 0
-        let off = max(0, min(scrollView.contentOffset.y + scrollView.contentInset.top, h))
-        filterScroll.transform = CGAffineTransform(translationX: 0, y: -off)
         saveScrollThrottled()
         let total = scrollView.contentSize.height
         if total > 0 && scrollView.contentOffset.y + scrollView.bounds.height > total - 700 {
