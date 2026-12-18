@@ -1084,6 +1084,13 @@ final class DetailViewController: UIViewController {
         let box = playerBox.convert(playerBox.bounds, to: view.window)
 
         host.zoomOut(to: box) {
+            // 用此刻真实的视频框再对一次位，保证交接时位置一点不差（否则会“闪一下过去”）
+            self.view.layoutIfNeeded()
+            let real = self.playerBox.convert(self.playerBox.bounds, to: self.view.window)
+            if abs(real.minX - box.minX) > 0.5 || abs(real.minY - box.minY) > 0.5
+                || abs(real.width - box.width) > 0.5 || abs(real.height - box.height) > 0.5 {
+                host.snapPlayer(to: real)
+            }
             // 冻结最后一帧，盖住“播放器被摘下来 → 重新贴回去”这一下
             let snap = player.view.snapshotView(afterScreenUpdates: false)
             if let snap = snap {

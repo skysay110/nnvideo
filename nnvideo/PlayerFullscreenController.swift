@@ -239,7 +239,7 @@ final class PlayerFullscreenController: UIViewController {
         view.backgroundColor = UIColor.black.withAlphaComponent(0)
 
         pv.alpha = 0.92
-        UIView.animate(withDuration: 0.26, delay: 0,
+        UIView.animate(withDuration: 0.18, delay: 0,
                        options: [.curveEaseInOut]) {
             self.view.backgroundColor = .black
             pv.alpha = 1
@@ -249,6 +249,13 @@ final class PlayerFullscreenController: UIViewController {
             self.restorePlayerCons()
             pv.clipsToBounds = false
             self.enterLandscape()
+        }
+        // 竖屏片不转；横屏片在放大到一半时就请求转屏，两个动作同时进行
+        if !player.isPortraitVideo {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self = self, self.view.window != nil else { return }
+                AppOrientation.lock(.landscape)
+            }
         }
     }
 
@@ -311,6 +318,11 @@ final class PlayerFullscreenController: UIViewController {
         super.viewWillTransition(to: size, with: coordinator)
         isRotating = true
         coordinator.animate(alongsideTransition: { _ in
+            // 放大动画跑到一半就要转屏了：把视频改成跟随画布的约束，转屏过程中跟着一起长
+            if self.player.view.superview === self.stage {
+                self.player.view.layer.cornerRadius = 0
+                self.restorePlayerCons()
+            }
             self.stage.frame = CGRect(origin: .zero, size: size)
             self.view.layoutIfNeeded()
         }, completion: { _ in
@@ -347,6 +359,16 @@ final class PlayerFullscreenController: UIViewController {
     // MARK: 收缩退出
 
     /// 收回到目标矩形后回调（由详情页负责 remove / dismiss / 重新嵌回）
+    /// 把视频瞬间摆到指定矩形（窗口坐标），不做动画
+    func snapPlayer(to windowRect: CGRect) {
+        guard let pv = player.view else { return }
+        view.layoutIfNeeded()
+        let inStage = stage.convert(windowRect, from: nil)
+        NSLayoutConstraint.deactivate(playerCons)
+        pv.translatesAutoresizingMaskIntoConstraints = true
+        pv.frame = inStage
+    }
+
     func zoomOut(to target: CGRect, done: @escaping () -> Void) {
         view.layoutIfNeeded()
         let pv = player.view!
