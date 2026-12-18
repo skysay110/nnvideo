@@ -214,10 +214,20 @@ final class CategoryPageView: UIView, HomePageView {
         scroll.addSubview(row)
 
         if let title = title {
-            let lab = UILabel()
-            lab.text = title
+            let pickedNow = !((picked[key] ?? "").isEmpty)
+            let lab = TapLabel()
+            lab.text = pickedNow ? title + " ✕" : title
             lab.font = Theme.font(13.5, .bold)
             lab.textColor = Theme.green
+            lab.accessibilityLabel = "取消" + title
+            // 点行首的「类型 / 地区 / 年份 / 语言」= 取消这一项筛选
+            lab.onTap = { [weak self] in
+                guard let self = self else { return }
+                guard !((self.picked[key] ?? "").isEmpty) else { return }
+                self.picked[key] = ""
+                self.rebuildFilters()
+                self.resetAndLoad(keepOffset: true)
+            }
             row.addArrangedSubview(lab)
             row.setCustomSpacing(15, after: lab)
         }
@@ -232,7 +242,8 @@ final class CategoryPageView: UIView, HomePageView {
             lab.textColor = on ? Theme.green : UIColor(white: 1, alpha: 0.82)
             lab.onTap = { [weak self] in
                 guard let self = self else { return }
-                self.picked[key] = actual
+                let cur = self.picked[key] ?? ""
+                self.picked[key] = (cur == actual) ? "" : actual
                 self.rebuildFilters()
                 self.resetAndLoad(keepOffset: true)
             }
