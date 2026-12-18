@@ -471,7 +471,7 @@ function stepEp(d){
     if (!ep) return;
     if (retries >= 2){ setTip('这个源视频加载失败，点左上角返回换个源试试', 0); return; }
     retries++;
-    log('video error, retry ' + retries);
+    log('video error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '') + ', retry ' + retries);
     var seq = playSeq;
     setTimeout(function(){
       if (seq !== playSeq) return;
