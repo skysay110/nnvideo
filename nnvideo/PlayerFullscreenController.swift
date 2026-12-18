@@ -1,9 +1,8 @@
 import UIKit
 
-/// 屏幕方向控制（最低 iOS 26，直接用 scene 的几何更新）
+/// 屏幕方向控制：正常页面竖屏，全屏播放要横屏
 enum AppOrientation {
 
-    /// 全局方向策略：AppDelegate / 容器控制器据此声明支持的方向
     static var forced: UIInterfaceOrientationMask?
 
     static var current: UIInterfaceOrientationMask { forced ?? .portrait }
@@ -31,19 +30,20 @@ private func refreshStack(_ vc: UIViewController) {
     if let presented = vc.presentedViewController { refreshStack(presented) }
 }
 
-/// 全屏播放容器：接管播放器视图、横屏、右上角常驻关闭按钮
-/// 进出都用「从内嵌视频那块区域放大 / 收缩回去」的动画，而不是整页淡入淡出
+/// 全屏播放容器：接管播放器视图、右上角常驻关闭按钮
+/// 进入：先放大到铺满，再请求系统横屏（系统自带转屏动画，就是过渡）
+/// 万一系统拒绝转屏，兜底把画面自己转 90°
 final class PlayerFullscreenController: UIViewController {
 
     private let player: PlayerViewController
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
     private var playerCons: [NSLayoutConstraint] = []
+    private var fakeRotated = false
 
     var onClose: ((PlayerViewController) -> Void)?
     /// 内嵌视频在窗口里的矩形，放大动画的起点
     var startFrame: CGRect = .zero
-
 
     init(player: PlayerViewController) {
         self.player = player
@@ -58,8 +58,8 @@ final class PlayerFullscreenController: UIViewController {
 
     override var prefersStatusBarHidden: Bool { return true }
     override var prefersHomeIndicatorAutoHidden: Bool { return true }
-    // 窗口保持竖屏，横屏是靠画面旋转实现，避免系统转屏的等待和硬切
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .portrait }
+    // 跟着全局方向走（进全屏时会被设成 landscape），不要写死，否则系统无法转屏
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return AppOrientation.current }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -108,83 +108,122 @@ final class PlayerFullscreenController: UIViewController {
 
     // MARK: 放大进入
 
-    /// 横屏画面对应的旋转角度（拨手机往左看；如果反了就改成 -.pi / 2）
-    private static let landscapeAngle: CGFloat = .pi / 2
-
-    /// 内嵌视频一边放大一边转到横屏，动画本身就是过渡，不依赖系统转屏
+    /// 从内嵌视频那块矩形放大铺满，同时立刻请求系统横屏
     func zoomIn() {
         view.layoutIfNeeded()
+        let pv = player.view!
         guard startFrame.width > 1, startFrame.height > 1 else {
-            closeBtn.alpha = 1
+            enterLandscape()
             return
         }
         NSLayoutConstraint.deactivate(playerCons)
-        let pv = player.view!
         pv.translatesAutoresizingMaskIntoConstraints = true
-        pv.transform = .identity
-        pv.bounds = CGRect(origin: .zero, size: startFrame.size)
-        pv.center = CGPoint(x: startFrame.midX, y: startFrame.midY)
         pv.layer.cornerRadius = 10
         pv.layer.cornerCurve = .continuous
         pv.clipsToBounds = true
+        pv.frame = startFrame
         view.backgroundColor = UIColor.black.withAlphaComponent(0)
 
-        let size = view.bounds.size
-        let landscape = CGRect(x: 0, y: 0, width: size.height, height: size.width)
-        UIView.animate(withDuration: 0.42, delay: 0,
-                       usingSpringWithDamping: 0.94, initialSpringVelocity: 0.3,
+        UIView.animate(withDuration: 0.22, delay: 0,
                        options: [.curveEaseOut]) {
             self.view.backgroundColor = .black
-            pv.bounds = landscape
-            pv.center = CGPoint(x: size.width / 2, y: size.height / 2)
-            pv.transform = CGAffineTransform(rotationAngle: Self.landscapeAngle)
+            pv.frame = self.view.bounds
             pv.layer.cornerRadius = 0
         } completion: { _ in
-            UIView.animate(withDuration: 0.16) {
-                self.closeBtn.alpha = 1
+            self.restorePlayerCons()
+            pv.clipsToBounds = false
+            self.enterLandscape()
+        }
+    }
+
+    private func restorePlayerCons() {
+        player.view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate(playerCons)
+        view.setNeedsLayout()
+    }
+
+    /// 请求系统横屏；系统不转就自己把画面转过来
+    private func enterLandscape() {
+        AppOrientation.lock(.landscape)
+        UIView.animate(withDuration: 0.16) { self.closeBtn.alpha = 1 }
+
+        for delay in [0.25, 0.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, !self.isLandscape else { return }
+                AppOrientation.lock(.landscape)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-                UIView.animate(withDuration: 0.25) { self?.hint.alpha = 1 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                    UIView.animate(withDuration: 0.25) { self?.hint.alpha = 0 }
-                }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+            guard let self = self, !self.isLandscape else { return }
+            self.applyFakeLandscape()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            UIView.animate(withDuration: 0.25) { self?.hint.alpha = 1 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                UIView.animate(withDuration: 0.25) { self?.hint.alpha = 0 }
             }
         }
     }
+
+    private var isLandscape: Bool {
+        view.window?.windowScene?.interfaceOrientation.isLandscape ?? false
+    }
+
+    /// 兜底：系统实在不让转，就把播放器按横屏尺寸摆好再转 90°
+    private func applyFakeLandscape() {
+        guard let window = view.window, !fakeRotated else { return }
+        fakeRotated = true
+        Log.write("rotate: 系统未转屏，改用画面旋转")
+        let pv = player.view!
+        NSLayoutConstraint.deactivate(playerCons)
+        pv.translatesAutoresizingMaskIntoConstraints = true
+        pv.transform = .identity
+        let size = window.bounds.size
+        pv.bounds = CGRect(x: 0, y: 0, width: size.height, height: size.width)
+        pv.center = CGPoint(x: size.width / 2, y: size.height / 2)
+        UIView.animate(withDuration: 0.28) {
+            pv.transform = CGAffineTransform(rotationAngle: .pi / 2)
+        }
+    }
+
     // MARK: 收缩退出
 
     /// 收回到目标矩形后回调（由详情页负责 remove / dismiss / 重新嵌回）
     func zoomOut(to target: CGRect, done: @escaping () -> Void) {
         view.layoutIfNeeded()
-        NSLayoutConstraint.deactivate(playerCons)
         let pv = player.view!
+        NSLayoutConstraint.deactivate(playerCons)
         pv.translatesAutoresizingMaskIntoConstraints = true
-        let size = view.bounds.size
-        // 从横屏铺满的姿态开始，转回竖屏并缩回视频块
-        pv.bounds = CGRect(x: 0, y: 0, width: size.height, height: size.width)
-        pv.center = CGPoint(x: size.width / 2, y: size.height / 2)
-        pv.transform = CGAffineTransform(rotationAngle: Self.landscapeAngle)
+
+        if fakeRotated {
+            fakeRotated = false
+            pv.transform = .identity
+            pv.bounds = CGRect(origin: .zero, size: view.bounds.size)
+            pv.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        } else {
+            pv.frame = view.bounds
+        }
         pv.layer.cornerRadius = 0
         pv.clipsToBounds = true
+        AppOrientation.lock(.portrait)
 
         UIView.animate(withDuration: 0.1) {
             self.closeBtn.alpha = 0
             self.hint.alpha = 0
         }
 
-        UIView.animate(withDuration: 0.34, delay: 0,
+        UIView.animate(withDuration: 0.3, delay: 0,
                        usingSpringWithDamping: 0.96, initialSpringVelocity: 0.2,
                        options: [.curveEaseInOut]) {
             self.view.backgroundColor = UIColor.black.withAlphaComponent(0)
-            pv.bounds = CGRect(origin: .zero, size: target.size)
-            pv.center = CGPoint(x: target.midX, y: target.midY)
-            pv.transform = .identity
+            pv.frame = target
             pv.layer.cornerRadius = 10
         } completion: { _ in
             pv.transform = .identity
             done()
         }
     }
+
     @objc private func closeTap() {
         onClose?(player)
     }

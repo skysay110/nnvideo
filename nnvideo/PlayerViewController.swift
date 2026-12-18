@@ -132,6 +132,9 @@ final class PlayerViewController: UIViewController {
         topSafeC?.isActive = !inline
         bigPlayW?.constant = inline ? 52 : 76
         bigPlayH?.constant = inline ? 52 : 76
+        // 关闭交给页面自己的返回键（内嵌）和外层容器的 ✕（全屏），这里全部让开，避免叠在同一个角
+        closeButton.isHidden = true
+        fsButton.isHidden = !inline
         subtitleLabel.isHidden = inline
         sideStack.isHidden = inline
         setNeedsStatusBarAppearanceUpdate()
