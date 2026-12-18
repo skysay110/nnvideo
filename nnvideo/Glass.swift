@@ -161,158 +161,69 @@ class GlassView: UIView {
         CATransaction.commit()
     }
 }
-
-/// 玻璃胶囊按钮（图标 + 文字），按下有缩放反馈
+/// 系统按钮：直接用 UIKit 的按钮配置（iOS 26 上自动是液态玻璃按钮）
 final class GlassButton: UIButton {
-    private let glass: GlassView
 
     init(title: String, icon: String, tone: GlassTone = .regular) {
-        self.glass = GlassView(tone: tone, radius: 20)
         super.init(frame: .zero)
-        glass.isUserInteractionEnabled = false
-        addSubview(glass)
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
-        setTitle("  " + title, for: .normal)
-        setTitleColor(Theme.txt, for: .normal)
-        titleLabel?.font = Theme.font(13, .semibold)
+        var c = UIButton.Configuration.gray()
+        c.title = title
         if !icon.isEmpty {
-            setImage(UIImage(systemName: icon), for: .normal)
-            tintColor = Theme.txt
+            c.image = UIImage(systemName: icon)
+            c.imagePadding = 6
         }
-        addTarget(self, action: #selector(pressIn), for: [.touchDown, .touchDragEnter])
-        addTarget(self, action: #selector(pressOut), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        c.cornerStyle = .capsule
+        c.baseForegroundColor = Theme.txt
+        c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        configuration = c
+        titleLabel?.font = Theme.font(13, .semibold)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-
-    @objc private func pressIn() {
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        UIView.animate(withDuration: 0.18, delay: 0, usingSpringWithDamping: 0.62, initialSpringVelocity: 0.5,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = CGAffineTransform(scaleX: 1.05, y: 1.05)
-        }
-    }
-
-    @objc private func pressOut() {
-        UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.55, initialSpringVelocity: 0.6,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = .identity
-        }
-    }
 }
 
-/// 主行动按钮：品牌渐变填充 + 光晕
+/// 系统主行动按钮（filled 配置：iOS 26 上系统给液态玻璃高亮）
 final class PrimaryButton: UIButton {
-    private let grad = CAGradientLayer()
-    private let shine = CAGradientLayer()
 
     init(title: String, icon: String) {
         super.init(frame: .zero)
-        grad.colors = [UIColor(red: 1.0, green: 0.24, blue: 0.40, alpha: 1).cgColor,
-                       UIColor(red: 0.87, green: 0.16, blue: 0.52, alpha: 1).cgColor]
-        grad.startPoint = CGPoint(x: 0, y: 0.5)
-        grad.endPoint = CGPoint(x: 1, y: 0.5)
-        grad.cornerRadius = 26
-        grad.cornerCurve = .continuous
-        layer.insertSublayer(grad, at: 0)
-
-        shine.colors = [UIColor(white: 1, alpha: 0.30).cgColor,
-                        UIColor(white: 1, alpha: 0.0).cgColor]
-        shine.startPoint = CGPoint(x: 0.5, y: 0)
-        shine.endPoint = CGPoint(x: 0.5, y: 1)
-        shine.cornerRadius = 26
-        shine.cornerCurve = .continuous
-        layer.insertSublayer(shine, at: 1)
-
-        setTitle("  " + title, for: .normal)
-        setTitleColor(.white, for: .normal)
-        titleLabel?.font = Theme.font(15.5, .bold)
+        var c = UIButton.Configuration.filled()
+        c.title = title
         if !icon.isEmpty {
-            setImage(UIImage(systemName: icon), for: .normal)
-            tintColor = .white
+            c.image = UIImage(systemName: icon)
+            c.imagePadding = 8
         }
-        Theme.glow(self, color: UIColor(red: 1.0, green: 0.20, blue: 0.45, alpha: 1), radius: 16, opacity: 0.42)
-        layer.cornerRadius = 26
-        layer.cornerCurve = .continuous
-        addTarget(self, action: #selector(pressIn), for: [.touchDown, .touchDragEnter])
-        addTarget(self, action: #selector(pressOut), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        c.cornerStyle = .capsule
+        c.baseBackgroundColor = Theme.accent
+        c.baseForegroundColor = .white
+        c.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 18, bottom: 12, trailing: 18)
+        configuration = c
+        titleLabel?.font = Theme.font(15.5, .bold)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        grad.frame = bounds
-        shine.frame = bounds
-        CATransaction.commit()
-    }
-
-    @objc private func pressIn() {
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
-        }
-    }
-
-    @objc private func pressOut() {
-        UIView.animate(withDuration: 0.30, delay: 0, usingSpringWithDamping: 0.62, initialSpringVelocity: 0.4,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = .identity
-        }
     }
 }
 
-/// 圆形玻璃图标按钮
+/// 系统圆形图标按钮（gray 配置 + capsule 圆角）
 final class GlassIconButton: UIButton {
-    private let glass: GlassView
 
     init(icon: String, size: CGFloat = 36, tone: GlassTone = .regular) {
-        self.glass = GlassView(tone: tone, radius: size / 2)
         super.init(frame: .zero)
-        glass.isUserInteractionEnabled = false
-        addSubview(glass)
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
-        setImage(UIImage(systemName: icon), for: .normal)
-        tintColor = .white
+        var c = UIButton.Configuration.gray()
+        c.image = UIImage(systemName: icon)
+        c.cornerStyle = .capsule
+        c.baseForegroundColor = .white
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+        configuration = c
         widthAnchor.constraint(equalToConstant: size).isActive = true
         heightAnchor.constraint(equalToConstant: size).isActive = true
-        addTarget(self, action: #selector(pressIn), for: [.touchDown, .touchDragEnter])
-        addTarget(self, action: #selector(pressOut), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    @objc private func pressIn() {
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        UIView.animate(withDuration: 0.18, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.5,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = CGAffineTransform(scaleX: 1.09, y: 1.09)
-        }
-    }
-
-    @objc private func pressOut() {
-        UIView.animate(withDuration: 0.44, delay: 0, usingSpringWithDamping: 0.52, initialSpringVelocity: 0.7,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = .identity
-        }
     }
 }

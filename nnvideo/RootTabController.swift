@@ -15,8 +15,9 @@ final class RootTabController: UITabBarController {
         buildTabs()
 
         // 不自定义 appearance，交给系统原生材质（iOS 26 即液态玻璃）
-        tabBar.tintColor = .white
-        tabBar.unselectedItemTintColor = UIColor(white: 1, alpha: 0.55)
+        // 选中项用品牌色，未选中用半透明白，靠系统给选中态上色
+        tabBar.tintColor = Theme.accent
+        tabBar.unselectedItemTintColor = UIColor(white: 1, alpha: 0.5)
         tabBar.isTranslucent = true
     }
 
