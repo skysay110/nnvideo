@@ -194,17 +194,17 @@ final class GlassButton: UIButton {
     }
 
     @objc private func pressIn() {
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
-            self.alpha = 0.86
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        UIView.animate(withDuration: 0.18, delay: 0, usingSpringWithDamping: 0.62, initialSpringVelocity: 0.5,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = CGAffineTransform(scaleX: 1.05, y: 1.05)
         }
     }
 
     @objc private func pressOut() {
-        UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.62, initialSpringVelocity: 0.4,
+        UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.55, initialSpringVelocity: 0.6,
                        options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.transform = .identity
-            self.alpha = 1.0
         }
     }
 }
@@ -293,9 +293,26 @@ final class GlassIconButton: UIButton {
         tintColor = .white
         widthAnchor.constraint(equalToConstant: size).isActive = true
         heightAnchor.constraint(equalToConstant: size).isActive = true
+        addTarget(self, action: #selector(pressIn), for: [.touchDown, .touchDragEnter])
+        addTarget(self, action: #selector(pressOut), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func pressIn() {
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        UIView.animate(withDuration: 0.18, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.5,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = CGAffineTransform(scaleX: 1.09, y: 1.09)
+        }
+    }
+
+    @objc private func pressOut() {
+        UIView.animate(withDuration: 0.44, delay: 0, usingSpringWithDamping: 0.52, initialSpringVelocity: 0.7,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = .identity
+        }
     }
 }

@@ -60,6 +60,9 @@ final class RootTabController: UIViewController {
             let item = TabItem(icon: cfg.0, title: cfg.1)
             item.tag = i
             item.addTarget(self, action: #selector(tabTap(_:)), for: .touchUpInside)
+            item.onPress = { [weak self] down in
+                self?.capsule.grow(down)
+            }
             row.addArrangedSubview(item)
             items.append(item)
         }
@@ -216,6 +219,17 @@ private final class TabCapsule: UIView {
             self.transform = .identity
         }
     }
+
+    /// 手指按在 Tab 上时，胶囊跟着鼓起来（松手回弹）
+    func grow(_ on: Bool) {
+        UIView.animate(withDuration: on ? 0.16 : 0.4,
+                       delay: 0,
+                       usingSpringWithDamping: on ? 0.7 : 0.5,
+                       initialSpringVelocity: on ? 0.4 : 0.9,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = on ? CGAffineTransform(scaleX: 1.06, y: 1.08) : .identity
+        }
+    }
 }
 
 /// 底部一个 Tab：图标 + 文字（选中状态只改颜色，胶囊由容器统一绘制）
@@ -224,6 +238,7 @@ private final class TabItem: UIControl {
     private let icon = UIImageView()
     private let label = UILabel()
     private let symbolName: String
+    var onPress: ((Bool) -> Void)?
 
     override var isSelected: Bool {
         didSet { update() }
@@ -256,10 +271,30 @@ private final class TabItem: UIControl {
         ])
 
         update()
+
+        addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
+        addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func pressDown() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onPress?(true)
+        UIView.animate(withDuration: 0.16, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0.4,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = CGAffineTransform(scaleX: 1.05, y: 1.05)
+        }
+    }
+
+    @objc private func pressUp() {
+        onPress?(false)
+        UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.9,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = .identity
+        }
     }
 
     private func update() {

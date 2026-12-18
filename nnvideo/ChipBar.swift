@@ -113,11 +113,21 @@ private final class ChipPill: UIControl {
     private let label = UILabel()
     private let soft: Bool
 
-    /// 选中时轻微放大，像系统胶囊那样有反馈
+    /// 按下时像系统液态玻璃那样轻微鼓起来，松手回弹
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.16) {
-                self.alpha = self.isHighlighted ? 0.72 : 1
+            guard isHighlighted != oldValue else { return }
+            if isHighlighted {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            }
+            UIView.animate(withDuration: isHighlighted ? 0.16 : 0.38,
+                           delay: 0,
+                           usingSpringWithDamping: isHighlighted ? 0.7 : 0.5,
+                           initialSpringVelocity: isHighlighted ? 0.4 : 0.9,
+                           options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = self.isHighlighted
+                    ? CGAffineTransform(scaleX: 1.07, y: 1.07)
+                    : .identity
             }
         }
     }
