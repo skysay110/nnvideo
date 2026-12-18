@@ -46,6 +46,7 @@ final class DetailViewController: UIViewController {
         self.fallbackName = fallbackName
         self.fallbackPic = fallbackPic
         super.init(nibName: nil, bundle: nil)
+        hidesBottomBarWhenPushed = true
     }
 
     required init?(coder: NSCoder) {
