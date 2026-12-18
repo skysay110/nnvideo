@@ -37,26 +37,30 @@ final class Src24 {
     // MARK: - 解析
 
     func resolve(token: String, completion: @escaping (String?, String?) -> Void) {
+        // 回调统一回主线程，调用方会直接改 UI
+        let done: (String?, String?) -> Void = { link, err in
+            DispatchQueue.main.async { completion(link, err) }
+        }
         loadConfig { [weak self] ok in
             guard let self = self, ok, let base = self.cfgURL, let key = self.apiKey else {
-                completion(nil, "缓存线路配置不可用")
+                done(nil, "缓存线路配置不可用")
                 return
             }
             self.call(base: base, apiKey: key, action: "cache",
                       body: ["episode": token]) { obj in
                 guard let obj = obj else {
-                    completion(nil, "缓存线路请求失败")
+                    done(nil, "缓存线路请求失败")
                     return
                 }
                 guard API.text(obj["code"]) == "0",
                       let data = obj["data"] as? [String: Any],
                       let res = data["resource"] as? [String: Any] else {
-                    completion(nil, API.text(obj["message"]).isEmpty ? "缓存线路无响应" : API.text(obj["message"]))
+                    done(nil, API.text(obj["message"]).isEmpty ? "缓存线路无响应" : API.text(obj["message"]))
                     return
                 }
                 let playURL = API.text(res["url"])
                 guard !playURL.isEmpty else {
-                    completion(nil, "缓存线路未返回地址")
+                    done(nil, "缓存线路未返回地址")
                     return
                 }
                 var h: [String: String] = [:]
@@ -79,7 +83,7 @@ final class Src24 {
                     }
                 }
                 Log.write("src24 cache ok host=\(URL(string: playURL)?.host ?? "-")")
-                completion(playURL, nil)
+                done(playURL, nil)
             }
         }
     }

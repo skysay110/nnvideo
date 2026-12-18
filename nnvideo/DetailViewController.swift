@@ -196,8 +196,12 @@ final class DetailViewController: UIViewController {
     }
 
     func setStatus(_ text: String) {
-        statusLabel.text = "  \(text)  "
-        statusLabel.isHidden = text.isEmpty
+        let apply = { [weak self] in
+            guard let self = self else { return }
+            self.statusLabel.text = "  \(text)  "
+            self.statusLabel.isHidden = text.isEmpty
+        }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }
 
     override func viewDidLayoutSubviews() {
@@ -938,10 +942,14 @@ final class DetailViewController: UIViewController {
     /// 从 start 开始轮着试，挑一条「能解析、且地址探测可达」的线路
     private func pickPlayableSource(from start: Int, completion: @escaping (Int?) -> Void) {
         guard !sources.isEmpty else { completion(nil); return }
+        // 结果一律回主线程，后续会直接改界面
+        let done: (Int?) -> Void = { idx in
+            DispatchQueue.main.async { completion(idx) }
+        }
         let order = (0..<sources.count).map { (start + $0) % sources.count }
         var i = 0
         func next() {
-            guard i < order.count else { completion(nil); return }
+            guard i < order.count else { done(nil); return }
             let idx = order[i]
             i += 1
             let src = sources[idx]
@@ -951,10 +959,10 @@ final class DetailViewController: UIViewController {
                 guard ok else { next(); return }
                 if PlayResolver.isDirect(raw), let u = URL(string: raw) {
                     PlayResolver.shared.probe(url: u) { good in
-                        if good { completion(idx) } else { next() }
+                        if good { done(idx) } else { next() }
                     }
                 } else {
-                    completion(idx)
+                    done(idx)
                 }
             }
         }

@@ -605,16 +605,18 @@ final class PlayerViewController: UIViewController {
         bigPlay.alpha = 0
 
         PlayResolver.shared.resolve(playerId: session.playerId, epUrl: ep.url) { [weak self] url, via in
-            guard let self = self, token == self.requestToken else { return }
-            guard let url = url else {
-                self.spinner.stopAnimating()
-                self.showError("这个源暂时播不了\n\(via)\n点此重试")
-                self.onPlaybackFailed?(self)
-                return
+            DispatchQueue.main.async {
+                guard let self = self, token == self.requestToken else { return }
+                guard let url = url else {
+                    self.spinner.stopAnimating()
+                    self.showError("这个源暂时播不了\n\(via)\n点此重试")
+                    self.onPlaybackFailed?(self)
+                    return
+                }
+                self.currentURL = url
+                self.resolvedVia = via
+                self.startPlayback(url: url)
             }
-            self.currentURL = url
-            self.resolvedVia = via
-            self.startPlayback(url: url)
         }
 
         // 弹幕
