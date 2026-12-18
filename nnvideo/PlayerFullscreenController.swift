@@ -238,9 +238,11 @@ final class PlayerFullscreenController: UIViewController {
         pv.frame = startFrame
         view.backgroundColor = UIColor.black.withAlphaComponent(0)
 
-        UIView.animate(withDuration: 0.22, delay: 0,
-                       options: [.curveEaseOut]) {
+        pv.alpha = 0.92
+        UIView.animate(withDuration: 0.26, delay: 0,
+                       options: [.curveEaseInOut]) {
             self.view.backgroundColor = .black
+            pv.alpha = 1
             pv.frame = self.view.bounds
             pv.layer.cornerRadius = 0
         } completion: { _ in
@@ -261,7 +263,9 @@ final class PlayerFullscreenController: UIViewController {
             closeBtn.alpha = 0
             return
         }
-        UIView.animate(withDuration: 0.22) { self.closeBtn.alpha = visible ? 1 : 0 }
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut]) {
+            self.closeBtn.alpha = visible ? 1 : 0
+        }
     }
 
     private func enterLandscape() {
@@ -289,8 +293,45 @@ final class PlayerFullscreenController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         stage.transform = .identity
-        if stage.frame != view.bounds { stage.frame = view.bounds }
+        if stage.frame != view.bounds, !isRotating { stage.frame = view.bounds }
     }
+
+    // MARK: 跟着系统转场一起动
+
+    private var isRotating = false
+
+    override func viewWillTransition(to size: CGSize,
+                                     with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        isRotating = true
+        coordinator.animate(alongsideTransition: { _ in
+            self.stage.frame = CGRect(origin: .zero, size: size)
+            self.view.layoutIfNeeded()
+        }, completion: { _ in
+            self.isRotating = false
+            self.stage.frame = self.view.bounds
+            if size.height >= size.width { self.finishExitIfNeeded() }
+        })
+    }
+
+    /// 退全屏分两步：先转回竖屏（系统动画），转完再收缩回原位
+    private var awaitingPortrait = false
+
+    func prepareExit() {
+        awaitingPortrait = true
+        AppOrientation.lock(.portrait)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+            self?.finishExitIfNeeded()
+        }
+    }
+
+    private func finishExitIfNeeded() {
+        guard awaitingPortrait else { return }
+        awaitingPortrait = false
+        onRotatedToPortrait?()
+    }
+
+    var onRotatedToPortrait: (() -> Void)?
 
     // MARK: 收缩退出
 

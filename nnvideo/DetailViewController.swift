@@ -1061,7 +1061,19 @@ final class DetailViewController: UIViewController {
         host.startFrame = startRect
         host.onClose = { [weak self, weak host] player in
             guard let self = self, let host = host else { return }
-            // 收缩目标按当下的布局算（此刻还是横屏）
+            // 先让系统转回竖屏（跟着系统转场动画），转完再从全屏收缩回内嵌位置
+            host.onRotatedToPortrait = { [weak self, weak host] in
+                guard let self = self, let host = host else { return }
+                self.exitFullscreen(host: host, player: player)
+            }
+            host.prepareExit()
+        }
+        present(host, animated: false) {
+            host.zoomIn()
+        }
+    }
+
+    private func exitFullscreen(host: PlayerFullscreenController, player: PlayerViewController) {
             let box = self.playerBox.convert(self.playerBox.bounds, to: self.view.window)
             host.zoomOut(to: box) {
                 // 先把最后一帧冻结成快照贴在视频框里，抵消回收+转屏过程中的闪黑
@@ -1076,13 +1088,11 @@ final class DetailViewController: UIViewController {
                     player.removeFromParent()
                 }
                 host.dismiss(animated: false) {
-                    // 退出全屏后放开方向，回到“跟着手机走”
-                    AppOrientation.lock(.portrait)
+                    // 方向已经转回竖屏了，这里只需要把视频接回内嵌位置
                     self.attachInline(player)
                     player.view.alpha = 0
                     self.showPlayerBox(true)
-                    // 等系统转回竖屏、视频重新铺好之后再揭开，避免中间露白/闪一下
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                         UIView.animate(withDuration: 0.18) {
                             player.view.alpha = 1
                         } completion: { _ in
@@ -1091,12 +1101,6 @@ final class DetailViewController: UIViewController {
                     }
                 }
             }
-        }
-        // 先把方向放开，保证呈现动画期间顶层页面就报横屏
-        AppOrientation.lock(.landscape)
-        present(host, animated: false) {
-            host.zoomIn()
-        }
     }
     /// 收起播放器
     private func closePlayer(_ p: PlayerViewController) {
