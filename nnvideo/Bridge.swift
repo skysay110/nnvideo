@@ -41,6 +41,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             Bridge.log("js: " + String(body.dropFirst(4)))
             return
         }
+        // PLAY|播放地址|标题 —— 交给系统原生播放器
+        if body.hasPrefix("PLAY|") {
+            let parts = body.dropFirst(5).split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            let urlStr = String(parts.first ?? "")
+            let title = parts.count > 1 ? String(parts[1]) : ""
+            if let u = URL(string: urlStr) {
+                Bridge.log("PLAY host=" + (u.host ?? "?") + " scheme=" + (u.scheme ?? "?"))
+                PlayerHost.shared.play(url: u, title: title)
+            } else {
+                Bridge.log("PLAY bad url")
+            }
+            return
+        }
         queue.async { [weak self] in
             guard let self = self else { return }
             if body.hasPrefix("RAW|") {

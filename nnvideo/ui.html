@@ -47,13 +47,7 @@ header{position:sticky;top:0;z-index:20;background:rgba(12,12,17,.94);-webkit-ba
 .ep{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 4px;text-align:center;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ep.on{border-color:var(--acc);color:var(--acc)}
 .sel{width:100%;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:10px;font-size:13.5px;margin-bottom:10px;-webkit-appearance:none}
-#player{background:#000;display:none}
-#player.show{display:block}
-#player .dhead{position:fixed;left:0;right:0;background:linear-gradient(rgba(0,0,0,.8),transparent);border:0}
-#v{position:absolute;top:50%;left:0;-webkit-transform:translateY(-50%);transform:translateY(-50%);width:100%;height:auto;max-height:88vh;background:#000}
-.plbar{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:10px;justify-content:center;z-index:3}
-.plbar button{background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:9px;padding:9px 18px;font-size:13px;-webkit-backdrop-filter:blur(8px)}
-.ptip{position:fixed;left:14px;right:14px;top:calc(env(safe-area-inset-top) + 58px);background:rgba(255,59,92,.92);color:#fff;font-size:13px;line-height:1.5;padding:10px 12px;border-radius:10px;display:none;z-index:4;text-align:center}
+#tip{position:fixed;left:14px;right:14px;top:calc(env(safe-area-inset-top) + 54px);background:rgba(0,0,0,.88);color:#fff;font-size:13px;line-height:1.5;padding:10px 12px;border-radius:10px;display:none;z-index:150;text-align:center;word-break:break-all}
 .loading{text-align:center;color:var(--dim);padding:26px 0;font-size:13px}
 .err{color:#ff8a8a;font-size:12.5px;padding:10px 14px;word-break:break-all}
 #log{position:fixed;left:0;right:0;bottom:0;max-height:23%;overflow:auto;background:rgba(0,0,0,.8);color:#9f9;font:10.5px/1.4 ui-monospace,monospace;padding:4px 8px;display:none;z-index:99;white-space:pre-wrap}
@@ -78,12 +72,7 @@ header{position:sticky;top:0;z-index:20;background:rgba(12,12,17,.94);-webkit-ba
   <div class="dbody" id="dbody"></div>
 </div>
 
-<div class="sheet" id="player">
-  <div class="dhead"><button class="back" onclick="closePlayer()">‹</button><div class="dtitle" id="pname"></div></div>
-  <video id="v" controls playsinline webkit-playsinline x-webkit-airplay="allow"></video>
-  <div class="ptip" id="tip"></div>
-  <div class="plbar"><button onclick="stepEp(-1)">上一集</button><button onclick="stepEp(1)">下一集</button><button onclick="closePlayer()">换源</button></div>
-</div>
+<div id="tip"></div>
 
 <div id="log"></div>
 
@@ -224,7 +213,6 @@ async function openDetail(id){
 }
 function closeDetail(){
   el('detail').classList.remove('show');
-  el('v').pause();
 }
 function pickDefaultSource(sources){
   var list = (sources || []).filter(function(s){ return s && s.episodes && s.episodes.length; });
@@ -300,42 +288,29 @@ function renderEps(){
     n.onclick = function(){ playEp(Number(n.dataset.i)); };
   });
 }
-var playSeq = 0, retries = 0, tipTimer = null;
+var playSeq = 0, tipTimer = null;
 function playEp(i){
   if (!S.src || !S.src.episodes || !S.src.episodes[i]) return;
   S.epIdx = i;
   var e = S.src.episodes[i];
   renderEps();
-  el('pname').textContent = (S.detail && S.detail.vod_name ? S.detail.vod_name + ' · ' : '') + (e.name || ('第' + (i + 1) + '集'));
-  el('player').classList.add('show');
-  retries = 0;
-  startPlay(e);
-}
-
-function startPlay(e){
   var seq = ++playSeq;
-  var v = el('v');
-  try { v.pause(); v.removeAttribute('src'); v.load(); } catch(err){}
+  var title = (S.detail && S.detail.vod_name ? S.detail.vod_name + ' · ' : '') + (e.name || ('第' + (i + 1) + '集'));
   setTip('正在解析播放地址…', 0);
   resolvePlayUrl(S.src.player_id, e.url).then(function(r){
     if (seq !== playSeq) return;
     log('play via ' + r.via + (r.fallback ? ' (fallback)' : ''));
-    v.src = r.url;
-    if (r.fallback){
-      setTip('「' + srcLabel(S.src.player_id) + '」线路连不上，已自动走备用线路播放', 4000);
-    } else {
-      setTip('', 0);
-    }
-    v.play().catch(function(){ /* 需要用户点一下播放键，不提示错误 */ });
+    if (r.fallback) setTip('「' + srcLabel(S.src.player_id) + '」线路连不上，已自动走备用线路播放', 3500);
+    else setTip('', 0);
+    // 交给系统原生播放器（AVPlayer）播放
+    try { window.webkit.messageHandlers.nn.postMessage('PLAY|' + r.url + '|' + title); }
+    catch(err){ setTip('调用系统播放器失败：' + err.message, 0); }
   }).catch(function(err){
     if (seq !== playSeq) return;
     log('resolve: ' + err.message);
-    setTip('这个源暂时播不了（' + err.message + '），点左上角返回换个源试试', 0);
+    setTip('这个源暂时播不了（' + err.message + '）', 0);
   });
 }
-
-/* 播放报错时自动重新解析（备用线路的地址带时效，重新取一次）
-   （视频元素事件在脚本末尾统一绑定） */
 
 function srcLabel(pid){
   return pid === 'madou' ? '牛牛视频' : (pid === 'nnzy10' ? '瓜田' : pid);
@@ -450,41 +425,6 @@ function setTip(msg, ms){
   if (tipTimer){ clearTimeout(tipTimer); tipTimer = null; }
   if (msg && ms > 0){ tipTimer = setTimeout(function(){ t.style.display = 'none'; }, ms); }
 }
-
-function closePlayer(){
-  el('v').pause();
-  el('player').classList.remove('show');
-}
-function stepEp(d){
-  var n = S.epIdx + d;
-  if (!S.src || !S.src.episodes || n < 0 || n >= S.src.episodes.length) return;
-  playEp(n);
-}
-
-/* 视频播放报错 → 自动重新解析（备用线路的地址带时效，重新取一次） */
-(function(){
-  var v = el('v');
-  v.addEventListener('error', function(){
-    if (!S.src) return;
-    if (!v.getAttribute('src')) return;      // 刚清空地址时的误触发不算
-    var ep = S.src.episodes[S.epIdx];
-    if (!ep) return;
-    if (retries >= 2){ setTip('这个源视频加载失败，点左上角返回换个源试试', 0); return; }
-    retries++;
-    log('video error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '') + ', retry ' + retries);
-    var seq = playSeq;
-    setTimeout(function(){
-      if (seq !== playSeq) return;
-      setTip('播放中断，正在重新解析…', 0);
-      resolvePlayUrl(S.src.player_id, ep.url).then(function(r){
-        if (seq !== playSeq) return;
-        setTip('', 0);
-        el('v').src = r.url;
-        el('v').play().catch(function(){});
-      }).catch(function(e){ log('retry fail: ' + e.message); setTip('还是播不了：' + e.message, 0); });
-    }, 700);
-  });
-})();
 
 /* ---------- 翻页 ---------- */
 el('prev').onclick = function(){ if (S.page > 1){ S.page--; el('grid').innerHTML = '<div class="loading">加载中…</div>'; loadList(); } };
