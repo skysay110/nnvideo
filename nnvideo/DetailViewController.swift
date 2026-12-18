@@ -51,6 +51,8 @@ final class DetailViewController: UIViewController {
     private let playerBox = UIView()
     private var inlinePlayer: PlayerViewController?
     private var playerHeightC: NSLayoutConstraint?
+    /// 进全屏前内嵌视频框的位置（竖屏坐标），退出时按这个位置收回去
+    private var inlineRectPortrait: CGRect = .zero
     private var playerCons: [NSLayoutConstraint] = []
     private var playerVisible = false
     private var didAutoPlay = false
@@ -1064,6 +1066,7 @@ final class DetailViewController: UIViewController {
         // 记下内嵌视频当前的屏幕矩形，放大动画从这块区域长到全屏
         let window = view.window
         let startRect = p.view.convert(p.view.bounds, to: window)
+        inlineRectPortrait = startRect
         detachInline(p)
         p.mode = .fullscreen
         let host = PlayerFullscreenController(player: p)
@@ -1077,22 +1080,35 @@ final class DetailViewController: UIViewController {
         }
     }
 
-    /// 退全屏：立刻把视频放回内嵌框，同时请系统转回竖屏（不等待、不飘）
+    /// 退全屏：一边跟着系统转回竖屏，一边把视频收缩回内嵌框
     private func exitFullscreen(host: PlayerFullscreenController, player: PlayerViewController) {
         // 一按就转回竖屏，避免停留横屏时切到别的页面
         AppOrientation.lock(.portrait)
 
-        _ = host.releasePlayer()
-
         playerVisible = true
         playerBox.isHidden = false
-        if let c = playerHeightC { c.constant = playerBoxHeight }
-        view.layoutIfNeeded()
 
-        // 直接贴回原位，没有收缩动画，也不会动画结束再闪一下
-        attachInline(player)
-        showPlayerBox(true)
-        host.dismiss(animated: false, completion: nil)
+        let target = inlineRectPortrait.width > 1
+            ? inlineRectPortrait
+            : view.convert(playerBox.bounds, from: playerBox)
+
+        host.animateShrink(to: target) { [weak self, weak host] in
+            guard let self = self, let host = host else { return }
+            _ = host.releasePlayer()
+
+            // 按竖屏尺寸把视频框定好，交接时位置和刚收缩到的位置完全一致
+            let w = min(self.view.bounds.width, self.view.bounds.height)
+            let hgt = max(self.view.bounds.width, self.view.bounds.height)
+            if let c = self.playerHeightC {
+                c.constant = min(floor(w * 9 / 16), floor(hgt * 0.9))
+            }
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+
+            self.playerBox.isHidden = false
+            self.attachInline(player)
+            host.dismiss(animated: false, completion: nil)
+        }
     }
 
     /// 收起播放器

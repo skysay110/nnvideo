@@ -359,6 +359,31 @@ final class PlayerFullscreenController: UIViewController {
     // MARK: 收缩退出
 
     /// 收回到目标矩形后回调（由详情页负责 remove / dismiss / 重新嵌回）
+    /// 收缩到目标矩形（容器坐标），期间系统同时转回竖屏
+    func animateShrink(to target: CGRect, done: @escaping () -> Void) {
+        view.layoutIfNeeded()
+        guard let pv = player.view else { done(); return }
+        NSLayoutConstraint.deactivate(playerCons)
+        pv.translatesAutoresizingMaskIntoConstraints = true
+        let current = view.convert(pv.frame, from: pv.superview)
+        pv.removeFromSuperview()
+        view.addSubview(pv)
+        pv.frame = current
+        pv.clipsToBounds = true
+        controlsReady = false
+
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut]) {
+            pv.frame = target
+            pv.layer.cornerRadius = 10
+            self.view.backgroundColor = .clear
+            self.closeBtn.alpha = 0
+            self.hint.alpha = 0
+            self.debugLabel.alpha = 0
+        } completion: { _ in
+            done()
+        }
+    }
+
     /// 立刻把播放器摘下来交还（不转屏、不收缩动画）
     @discardableResult
     func releasePlayer() -> PlayerViewController {
