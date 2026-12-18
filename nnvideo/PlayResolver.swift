@@ -156,4 +156,33 @@ final class PlayResolver {
         guard let m = re.firstMatch(in: text, options: [], range: range) else { return nil }
         return ns.substring(with: m.range)
     }
+
+    // MARK: - 可用性
+
+    /// 这条线路我们能不能解析（有解析模板，或地址本身就是视频）
+    func usable(playerId: String, epUrl: String, completion: @escaping (Bool) -> Void) {
+        let raw = epUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if PlayResolver.isDirect(raw) { completion(true); return }
+        if raw.hasSuffix("_51cg") { completion(true); return }
+        loadConfig { [weak self] cfg in
+            guard let self = self else { completion(false); return }
+            if let p = self.parser(cfg, playerId),
+               let tpl = p["url"] as? String, !tpl.isEmpty,
+               API.text(p["enable"]) != "0" {
+                completion(true)
+                return
+            }
+            completion(false)
+        }
+    }
+
+    /// 探测 m3u8 是否真的能拿到（mp4 无法轻量判断，直接放行）
+    func probe(url: URL, completion: @escaping (Bool) -> Void) {
+        let s = url.absoluteString.lowercased()
+        guard s.contains(".m3u8") else { completion(true); return }
+        API.shared.getText(s, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+                           timeout: 6) { text in
+            completion((text ?? "").contains("#EXTM3U"))
+        }
+    }
 }

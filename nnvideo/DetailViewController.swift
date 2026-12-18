@@ -31,6 +31,7 @@ final class DetailViewController: UIViewController {
 
     private var sources: [PlaySource] = []
     private var sourceIndex = 0
+    private var didAutoSwitch = false
     private var selectedEpisode = -1
     private var episodeCollection: UICollectionView?
     private var episodeHeight: NSLayoutConstraint?
@@ -272,6 +273,7 @@ final class DetailViewController: UIViewController {
         // 关键：解析播放线路（之前这段丢失，导致永远提示「无可用播放源」）
         sources = DetailViewController.parseSources(d)
         sourceIndex = 0
+        didAutoSwitch = false
         if let rec = HistoryStore.shared.record(vodId),
            let idx = sources.firstIndex(where: { $0.playerId == rec.playerId }) {
             sourceIndex = idx
@@ -879,11 +881,36 @@ final class DetailViewController: UIViewController {
 
     private func play(_ index: Int, startAt: Double) {
         guard sourceIndex < sources.count else { return }
+        selectedEpisode = index
+        episodeCollection?.reloadData()
+        setStatus("正在挑选可用线路…")
+
+        pickPlayableSource(from: sourceIndex) { [weak self] idx in
+            guard let self = self else { return }
+            guard let idx = idx else {
+                self.setStatus("")
+                self.flashTip("这些线路都试过了，暂时都播不了")
+                return
+            }
+            if idx != self.sourceIndex {
+                self.sourceIndex = idx
+                self.sourceBar?.select(idx)
+                self.styleSources()
+                self.selectedEpisode = index
+                self.reloadEpisodes()
+            }
+            self.startPlay(index: index, startAt: startAt)
+        }
+    }
+
+    /// 真正把播放器拉起来（线路已确定）
+    private func startPlay(index: Int, startAt: Double) {
+        guard sourceIndex < sources.count else { return }
         let src = sources[sourceIndex]
         guard !src.episodes.isEmpty else { return }
-        let index = min(max(0, index), src.episodes.count - 1)
+        let epIndex = min(max(0, index), src.episodes.count - 1)
 
-        selectedEpisode = index
+        selectedEpisode = epIndex
         episodeCollection?.reloadData()
         setStatus("正在解析线路…")
 
@@ -893,8 +920,56 @@ final class DetailViewController: UIViewController {
                                   playerId: src.playerId,
                                   sourceIndex: sourceIndex,
                                   episodes: src.episodes,
-                                  index: index)
+                                  index: epIndex)
         playInline(session, startAt: startAt)
+    }
+
+    /// 从 start 开始轮着试，挑一条「能解析、且地址探测可达」的线路
+    private func pickPlayableSource(from start: Int, completion: @escaping (Int?) -> Void) {
+        guard !sources.isEmpty else { completion(nil); return }
+        let order = (0..<sources.count).map { (start + $0) % sources.count }
+        var i = 0
+        func next() {
+            guard i < order.count else { completion(nil); return }
+            let idx = order[i]
+            i += 1
+            let src = sources[idx]
+            guard let ep = src.episodes.first?.url else { next(); return }
+            let raw = ep.trimmingCharacters(in: .whitespacesAndNewlines)
+            PlayResolver.shared.usable(playerId: src.playerId, epUrl: raw) { ok in
+                guard ok else { next(); return }
+                if PlayResolver.isDirect(raw), let u = URL(string: raw) {
+                    PlayResolver.shared.probe(url: u) { good in
+                        if good { completion(idx) } else { next() }
+                    }
+                } else {
+                    completion(idx)
+                }
+            }
+        }
+        next()
+    }
+
+    /// 当前线路播不了：自动换下一条
+    private func switchToNextSource() {
+        guard !didAutoSwitch, sources.count > 1 else { return }
+        didAutoSwitch = true
+        let cur = min(max(0, sourceIndex), sources.count - 1)
+        let start = (cur + 1) % sources.count
+        setStatus("这条线路播不了，自动换一条…")
+        pickPlayableSource(from: start) { [weak self] idx in
+            guard let self = self else { return }
+            guard let idx = idx, idx != cur else {
+                self.setStatus("")
+                return
+            }
+            self.sourceIndex = idx
+            self.sourceBar?.select(idx)
+            self.styleSources()
+            self.reloadEpisodes()
+            let ep = min(max(0, self.selectedEpisode), max(0, self.sources[idx].episodes.count - 1))
+            self.startPlay(index: ep, startAt: 0)
+        }
     }
 
     // MARK: - 内嵌播放（不再单独开一个页面）
@@ -923,6 +998,10 @@ final class DetailViewController: UIViewController {
         p.onToggleFullscreen = { [weak self] (player: PlayerViewController) -> Void in
             guard let self = self else { return }
             self.toggleFullscreen(player)
+        }
+        p.onPlaybackFailed = { [weak self] (_: PlayerViewController) -> Void in
+            guard let self = self else { return }
+            self.switchToNextSource()
         }
         inlinePlayer = p
         attachInline(p)

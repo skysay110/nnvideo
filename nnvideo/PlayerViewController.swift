@@ -110,6 +110,8 @@ final class PlayerViewController: UIViewController {
     var onRequestClose: ((PlayerViewController) -> Void)?
     /// 点右下角全屏按钮（详情页负责切换形态）
     var onToggleFullscreen: ((PlayerViewController) -> Void)?
+    /// 这条线路播不了（详情页负责自动换源）
+    var onPlaybackFailed: ((PlayerViewController) -> Void)?
 
     /// 依据当前形态刷新按钮语义与紧凑度
     func applyMode() {
@@ -588,6 +590,7 @@ final class PlayerViewController: UIViewController {
             guard let url = url else {
                 self.spinner.stopAnimating()
                 self.showError("这个源暂时播不了\n\(via)\n点此重试")
+                self.onPlaybackFailed?(self)
                 return
             }
             self.currentURL = url
@@ -616,6 +619,7 @@ final class PlayerViewController: UIViewController {
             case .failed:
                 self.spinner.stopAnimating()
                 self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
+                self.onPlaybackFailed?(self)
             default:
                 break
             }
