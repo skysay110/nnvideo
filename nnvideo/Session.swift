@@ -42,16 +42,16 @@ enum Session {
     }
 
     /// 登录：账号是手机号，密码要 MD5 后再发。
-    /// 服务端参数名不确定，先按 phone/pwd，失败再用 username/password 试一次
+    /// 接口实际参数名是 u / p（从安卓版 Retrofit 注解解出：GET login?u=&p=）
     static func login(user: String, pass: String, completion: @escaping (Bool, String) -> Void) {
         let phone = Query.encode(user.trimmingCharacters(in: .whitespacesAndNewlines))
         let pwd = Query.encode(md5(pass))
-        attempt(pairs: [("phone", phone), ("pwd", pwd)], user: user, completion: { ok, msg in
+        attempt(pairs: [("u", phone), ("p", pwd)], user: user, completion: { ok, msg in
             if ok {
                 completion(true, msg)
                 return
             }
-            Session.attempt(pairs: [("username", phone), ("password", pwd)], user: user) { ok2, msg2 in
+            Session.attempt(pairs: [("phone", phone), ("pwd", pwd)], user: user) { ok2, msg2 in
                 completion(ok2, ok2 ? msg2 : (msg.isEmpty ? msg2 : msg))
             }
         })
