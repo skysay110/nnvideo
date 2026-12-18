@@ -196,6 +196,15 @@ final class PlayResolver {
         let s = url.absoluteString.lowercased()
         guard s.contains(".m3u8") else { completion(true); return }
         let extra = Src24.shared.headers(for: url)
+        if let signer = Src24.shared.signer(for: url), let signed = signer.signed(url) {
+            var req = URLRequest(url: signed, timeoutInterval: 8)
+            req.setValue(signer.userAgent, forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                completion(text.contains("#EXTM3U"))
+            }.resume()
+            return
+        }
         if !extra.isEmpty {
             var req = URLRequest(url: url, timeoutInterval: 6)
             for (k, v) in extra { req.setValue(v, forHTTPHeaderField: k) }

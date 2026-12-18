@@ -34,6 +34,7 @@ final class PlayerViewController: UIViewController {
     private let bigPlay = UIImageView()
     private let errorLabel = UILabel()
     private var statusObservation: NSKeyValueObservation?
+    private var signedLoader: SignedResourceLoader?
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 20, height: 20))
@@ -625,13 +626,22 @@ final class PlayerViewController: UIViewController {
     }
 
     private func startPlayback(url: URL) {
-        let extraHeaders = Src24.shared.headers(for: url)
         let asset: AVURLAsset
-        if extraHeaders.isEmpty {
-            asset = AVURLAsset(url: url)
+        if let signer = Src24.shared.signer(for: url) {
+            // CDN 需要逐条签名：交给资源加载器统一处理（播放列表重写 + 分片签名）
+            let loader = SignedResourceLoader(signer: signer)
+            signedLoader = loader
+            let wrapped = SignedResourceLoader.wrap(url)
+            asset = AVURLAsset(url: wrapped)
+            asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "nn.src24.loader"))
         } else {
-            // AVURLAssetHTTPHeaderFieldsKey 必须用字符串字面量，Swift 里没有对应常量
-            asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": extraHeaders])
+            let extraHeaders = Src24.shared.headers(for: url)
+            if extraHeaders.isEmpty {
+                asset = AVURLAsset(url: url)
+            } else {
+                // AVURLAssetHTTPHeaderFieldsKey 必须用字符串字面量，Swift 里没有对应常量
+                asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": extraHeaders])
+            }
         }
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 5

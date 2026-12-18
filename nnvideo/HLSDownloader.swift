@@ -29,13 +29,15 @@ final class HLSDownloader {
     private let userAgent: String
     private let referer: String
     private let cookie: String
+    private var sign: ((URL) -> URL?)?
     private let session: URLSession
     private var keyCache: [String: Data] = [:]
 
-    init(userAgent: String, referer: String, cookie: String = "") {
+    init(userAgent: String, referer: String, cookie: String = "", sign: ((URL) -> URL?)? = nil) {
         self.userAgent = userAgent
         self.referer = referer
         self.cookie = cookie
+        self.sign = sign
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
         cfg.timeoutIntervalForResource = 30
@@ -77,7 +79,7 @@ final class HLSDownloader {
     // MARK: - 取文本
 
     private func loadText(_ url: URL, completion: @escaping (Result<String, Error>) -> Void) {
-        var req = URLRequest(url: url, timeoutInterval: 20)
+        var req = URLRequest(url: (sign?(url) ?? nil) ?? url, timeoutInterval: 20)
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
@@ -243,7 +245,7 @@ final class HLSDownloader {
             fetchKeys(segments: segments, index: index + 1, completion: completion)
             return
         }
-        var req = URLRequest(url: key.uri, timeoutInterval: 15)
+        var req = URLRequest(url: (sign?(key.uri) ?? nil) ?? key.uri, timeoutInterval: 15)
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
@@ -299,7 +301,7 @@ final class HLSDownloader {
                     return
                 }
 
-                var req = URLRequest(url: seg.url, timeoutInterval: 20)
+                var req = URLRequest(url: (self.sign?(seg.url) ?? nil) ?? seg.url, timeoutInterval: 20)
                 if !self.userAgent.isEmpty { req.setValue(self.userAgent, forHTTPHeaderField: "User-Agent") }
                 if !self.cookie.isEmpty { req.setValue(self.cookie, forHTTPHeaderField: "Cookie") }
                 if !self.referer.isEmpty { req.setValue(self.referer, forHTTPHeaderField: "Referer") }

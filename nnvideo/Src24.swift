@@ -21,10 +21,17 @@ final class Src24 {
 
     /// host → 播放所需请求头（UA / Cookie）
     private var hostHeaders: [String: [String: String]] = [:]
+    /// host → CDN 签名上下文
+    private var hostSigners: [String: Src24Signer] = [:]
 
     func headers(for url: URL) -> [String: String] {
         guard let host = url.host else { return [:] }
         return hostHeaders[host] ?? [:]
+    }
+
+    func signer(for url: URL) -> Src24Signer? {
+        guard let host = url.host else { return nil }
+        return hostSigners[host]
     }
 
     // MARK: - 解析
@@ -61,6 +68,15 @@ final class Src24 {
                 }
                 if let host = URL(string: playURL)?.host {
                     self.hostHeaders[host] = h
+                    // CDN 防盗链签名上下文（ck 明文 + 替换域名 + 加密串）
+                    let rd = API.text(res["replace_domain"])
+                    let red = API.text(res["replace_encrypt_domain"])
+                    let domain = rd.isEmpty ? "\(URL(string: playURL)?.scheme ?? "http")://\(host)" : rd
+                    if let signer = Src24Signer(ckRaw: API.text(res["ck"]), domain: domain,
+                                                encrypt: red, userAgent: h["User-Agent"] ?? "Mozi") {
+                        self.hostSigners[host] = signer
+                        self.hostSigners[URL(string: domain)?.host ?? ""] = signer
+                    }
                 }
                 Log.write("src24 cache ok host=\(URL(string: playURL)?.host ?? "-")")
                 completion(playURL, nil)

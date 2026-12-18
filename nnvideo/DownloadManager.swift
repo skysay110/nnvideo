@@ -227,7 +227,9 @@ final class DownloadManager: NSObject {
         let extra = Src24.shared.headers(for: url)
         let ua = extra["User-Agent"] ?? DownloadManager.browserUA
         let cookie = extra["Cookie"] ?? ""
-        let downloader = HLSDownloader(userAgent: ua, referer: referer, cookie: cookie)
+        let signer = Src24.shared.signer(for: url)
+        let downloader = HLSDownloader(userAgent: ua, referer: referer, cookie: cookie,
+                                       sign: { real in signer?.signed(real) })
         activeHLS = downloader
         if let i = tasks.firstIndex(where: { $0.id == id }) {
             tasks[i].playURL = url.absoluteString
