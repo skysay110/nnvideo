@@ -1067,9 +1067,9 @@ final class DetailViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { p.isTransitioning = false }
     }
 
-    private func detachInline(_ p: PlayerViewController) {
+    private func detachInline(_ p: PlayerViewController, restoreHero: Bool = true) {
         p.isTransitioning = true
-        heroImage.isHidden = false
+        heroImage.isHidden = !restoreHero
         // 关键：把贴在播放器容器上的约束一起解掉，否则重新呈现时视图会被拉回左上角
         NSLayoutConstraint.deactivate(playerCons)
         playerCons = []
@@ -1108,7 +1108,7 @@ final class DetailViewController: UIViewController {
         let window = view.window
         let startRect = p.view.convert(p.view.bounds, to: window)
         inlineRectPortrait = startRect
-        detachInline(p)
+        detachInline(p, restoreHero: false)
         p.mode = .fullscreen
         let host = PlayerFullscreenController(player: p)
         host.startFrame = startRect
@@ -1121,35 +1121,48 @@ final class DetailViewController: UIViewController {
         }
     }
 
-    /// 退全屏：一边跟着系统转回竖屏，一边把视频收缩回内嵌框
+    /// 退全屏：先转回竖屏，转完再把视频收缩回内嵌框（中间不跳帧）
     private func exitFullscreen(host: PlayerFullscreenController, player: PlayerViewController) {
-        // 一按就转回竖屏，避免停留横屏时切到别的页面
-        AppOrientation.lock(.portrait)
-
         playerVisible = true
         playerBox.isHidden = false
 
-        let target = inlineRectPortrait.width > 1
-            ? inlineRectPortrait
-            : view.convert(playerBox.bounds, from: playerBox)
-
-        host.animateShrink(to: target) { [weak self, weak host] in
-            guard let self = self, let host = host else { return }
-            _ = host.releasePlayer()
-
-            // 按竖屏尺寸把视频框定好，交接时位置和刚收缩到的位置完全一致
-            let w = min(self.view.bounds.width, self.view.bounds.height)
-            let hgt = max(self.view.bounds.width, self.view.bounds.height)
-            if let c = self.playerHeightC {
-                c.constant = min(floor(w * 9 / 16), floor(hgt * 0.9))
-            }
-            self.view.setNeedsLayout()
-            self.view.layoutIfNeeded()
-
-            self.playerBox.isHidden = false
-            self.attachInline(player)
-            host.dismiss(animated: false, completion: nil)
+        // 下滑出去的，画面已经淡没了，直接交接
+        if host.closedByDrag {
+            AppOrientation.lock(.portrait)
+            handOff(host: host, player: player)
+            return
         }
+
+        host.onRotatedToPortrait = { [weak self, weak host] in
+            guard let self = self, let host = host else { return }
+            let target = self.inlineRectPortrait.width > 1
+                ? self.inlineRectPortrait
+                : self.view.convert(self.playerBox.bounds, from: self.playerBox)
+            host.animateShrink(to: target) { [weak self, weak host] in
+                guard let self = self, let host = host else { return }
+                self.handOff(host: host, player: player)
+            }
+        }
+        // 立刻请求转回竖屏，转场一结束就收缩
+        host.prepareExit()
+    }
+
+    /// 把播放器交还内嵌框并关掉全屏容器
+    private func handOff(host: PlayerFullscreenController, player: PlayerViewController) {
+        _ = host.releasePlayer()
+
+        // 按竖屏尺寸把视频框定好，交接时位置和刚收缩到的位置完全一致
+        let w = min(view.bounds.width, view.bounds.height)
+        let hgt = max(view.bounds.width, view.bounds.height)
+        if let c = playerHeightC {
+            c.constant = min(floor(w * 9 / 16), floor(hgt * 0.9))
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+
+        playerBox.isHidden = false
+        attachInline(player)
+        host.dismiss(animated: false, completion: nil)
     }
 
     /// 收起播放器

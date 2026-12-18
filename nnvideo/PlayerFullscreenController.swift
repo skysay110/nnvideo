@@ -119,6 +119,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     private var controlsReady = false
     /// 竖屏全屏时下滑退出用
     private var draggingDown = false
+    /// 是不是下滑退出的（这种情况画面已经淡出，不用再做收缩动画）
+    private(set) var closedByDrag = false
 
     var onClose: ((PlayerViewController) -> Void)?
     /// 内嵌视频在窗口里的矩形，放大动画的起点
@@ -150,9 +152,14 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(dim)
 
-        stage.frame = view.bounds
-        stage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        stage.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stage)
+        NSLayoutConstraint.activate([
+            stage.topAnchor.constraint(equalTo: view.topAnchor),
+            stage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stage.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
 
         // 竖屏全屏时，往下拖可以退出全屏（和 QQ 里的视频一样）
         let dragDown = UIPanGestureRecognizer(target: self, action: #selector(handleDragDown(_:)))
@@ -205,6 +212,9 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             hint.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
             hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4)
         ])
+
+        // 第一帧就摆在内嵌视频那块位置上，避免弹出瞬间闪一下
+        applyStartTransform()
     }
 
     // MARK: 放大进入
@@ -213,37 +223,43 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     func zoomIn() {
         view.layoutIfNeeded()
         let pv = player.view!
-        guard startFrame.width > 1, startFrame.height > 1 else {
-            enterLandscape()
-            return
-        }
-        NSLayoutConstraint.deactivate(playerCons)
-        pv.translatesAutoresizingMaskIntoConstraints = true
-        pv.layer.cornerRadius = 10
-        pv.layer.cornerCurve = .continuous
-        pv.clipsToBounds = true
-        pv.frame = startFrame
-        dim.alpha = 0
-
-        pv.alpha = 0.92
-        UIView.animate(withDuration: 0.18, delay: 0,
+        applyStartTransform()
+        UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseInOut]) {
-            self.dim.alpha = 1
-            pv.alpha = 1
-            pv.frame = self.view.bounds
+            self.stage.transform = .identity
             pv.layer.cornerRadius = 0
+            self.dim.alpha = 1
         } completion: { _ in
-            self.restorePlayerCons()
             pv.clipsToBounds = false
             self.enterLandscape()
         }
-        // 竖屏片不转；横屏片在放大到一半时就请求转屏，两个动作同时进行
+        // 竖屏片不转；横屏片一边放大一边转屏
         if !player.isPortraitVideo {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
                 guard let self = self, self.view.window != nil else { return }
                 AppOrientation.lock(.landscape)
             }
         }
+    }
+
+    /// 起始状态：整块画布缩到内嵌视频那个矩形上（用 transform，转屏时不会跳帧）
+    func applyStartTransform() {
+        guard let pv = player.view else { return }
+        let b = view.bounds
+        guard b.width > 2, b.height > 2 else { return }
+        startApplied = true
+        guard startFrame.width > 2, startFrame.height > 2 else {
+            stage.transform = .identity
+            return
+        }
+        let scale = max(startFrame.width / b.width, startFrame.height / b.height)
+        // 横屏片在放大途中就会转屏，带偏移会显得位置在飘；以画面中心缩放更稳
+        let dx = player.isPortraitVideo ? startFrame.midX - b.midX : 0
+        let dy = player.isPortraitVideo ? startFrame.midY - b.midY : 0
+        stage.transform = CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scale, y: scale)
+        pv.layer.cornerRadius = 10
+        pv.layer.cornerCurve = .continuous
+        pv.clipsToBounds = true
     }
 
     private func restorePlayerCons() {
@@ -292,9 +308,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if draggingDown { return }
-        stage.transform = .identity
-        if stage.frame != view.bounds, !isRotating { stage.frame = view.bounds }
+        // 画布大小交给约束；第一帧尺寸到位时补上起始缩放，避免闪一下全屏
+        if !startApplied { applyStartTransform() }
     }
 
     // MARK: 手势代理：竖向往下才给容器，横向留给播放器滑进度
@@ -340,6 +355,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
                     self.stage.alpha = 0
                     self.dim.alpha = 0
                 } completion: { _ in
+                    self.closedByDrag = true
                     self.onClose?(self.player)
                 }
             } else {
@@ -361,22 +377,18 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     // MARK: 跟着系统转场一起动
 
     private var isRotating = false
+    /// 起始缩放是否已经摆好
+    private var startApplied = false
 
     override func viewWillTransition(to size: CGSize,
                                      with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         isRotating = true
         coordinator.animate(alongsideTransition: { _ in
-            // 放大动画跑到一半就要转屏了：把视频改成跟随画布的约束，转屏过程中跟着一起长
-            if self.player.view.superview === self.stage {
-                self.player.view.layer.cornerRadius = 0
-                self.restorePlayerCons()
-            }
-            self.stage.frame = CGRect(origin: .zero, size: size)
+            // 画布由约束铺满，转屏时只需要重新布局
             self.view.layoutIfNeeded()
         }, completion: { _ in
             self.isRotating = false
-            self.stage.frame = self.view.bounds
             if size.height >= size.width { self.finishExitIfNeeded() }
         })
     }
@@ -385,8 +397,9 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     private var awaitingPortrait = false
 
     func prepareExit() {
-        // 本来就是竖屏（竖屏片全屏）就不用等转场了
-        if view.bounds.height >= view.bounds.width, !AppOrientation.current.contains(.landscape) {
+        // 已经是竖屏（竖屏片全屏）就不用等转场了，立刻收缩
+        if view.bounds.height >= view.bounds.width {
+            AppOrientation.lock(.portrait)
             onRotatedToPortrait?()
             return
         }
