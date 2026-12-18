@@ -97,7 +97,7 @@ final class PlayerViewController: UIViewController {
     /// 形态切换过程中不要触发自动暂停
     var isTransitioning = false
     /// 点左上角收起（详情页负责把它收起或退出全屏）
-    var onRequestClose: (() -> Void)?
+    var onRequestClose: ((PlayerViewController) -> Void)?
     /// 点右下角全屏按钮（详情页负责切换形态）
     var onToggleFullscreen: ((PlayerViewController) -> Void)?
 
@@ -985,7 +985,7 @@ final class PlayerViewController: UIViewController {
         saveHistory()
         player.pause()
         if let close = onRequestClose {
-            close()
+            close(self)
             return
         }
         dismiss(animated: true, completion: nil)
