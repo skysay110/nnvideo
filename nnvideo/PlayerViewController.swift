@@ -88,6 +88,10 @@ final class PlayerViewController: UIViewController {
         self.startAt = startAt
         super.init(nibName: nil, bundle: nil)
         modalPresentationCapturesStatusBarAppearance = true
+        // 播放状态以 AVPlayer 为准：缓冲、中断、播完都能同步到按钮
+        playStateObs = player.observe(\.timeControlStatus, options: [.new, .initial]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.syncPlayUI() }
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -123,6 +127,8 @@ final class PlayerViewController: UIViewController {
     var onControlsVisibleChanged: ((Bool) -> Void)?
     /// 当前控制层是否可见（给外层容器读）
     var controlsVisibleForHost: Bool { controlsVisible }
+    /// 播放状态观察
+    private var playStateObs: NSKeyValueObservation?
 
     /// 依据当前形态刷新按钮语义与紧凑度
     func applyMode() {
@@ -682,7 +688,7 @@ final class PlayerViewController: UIViewController {
     // MARK: 播放控制
 
     @objc private func playTap() {
-        if player.rate > 0 {
+        if player.timeControlStatus != .paused {
             player.pause()
             overlay.playing = false
         } else {
@@ -730,9 +736,16 @@ final class PlayerViewController: UIViewController {
         }
     }
 
-    private func updatePlayIcon() {
-        let playing = player.rate > 0
+    /// 播放/暂停图标统一从这里刷，避免和真实播放状态脱节
+    private func syncPlayUI() {
+        // waitingToPlayAtSpecifiedRate 也算「在播」，只是卡在缓冲
+        let playing = player.timeControlStatus != .paused
         playButton.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill"), for: .normal)
+        overlay.playing = playing
+    }
+
+    private func updatePlayIcon() {
+        syncPlayUI()
     }
 
     private func updateTimeUI(_ t: Double) {
