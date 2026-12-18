@@ -167,7 +167,7 @@ final class DownloadManager: NSObject {
 
     private func exportHLS(id: String, url: URL) {
         guard let t = task(id: id) else { next(); return }
-        let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPHeaderFieldsKey: ["User-Agent": DownloadManager.browserUA]])
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": DownloadManager.browserUA]])
         asset.loadValuesAsynchronously(forKeys: ["exportable", "tracks"]) { [weak self] in
             DispatchQueue.main.async {
                 guard let self = self, self.runningId == id else { return }
