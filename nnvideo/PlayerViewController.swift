@@ -70,6 +70,7 @@ final class PlayerViewController: UIViewController {
     private var danmakuOn = true
     private var isSeeking = false
     private var seekStartTime: Double = 0
+    private var holdingSpeed = false
     private var panMode = 0            // 0 无 1 进度 2 亮度 3 音量
     private var panBase: CGFloat = 0
     private var panBrightness: CGFloat = 0
@@ -285,6 +286,14 @@ final class PlayerViewController: UIViewController {
         pan.cancelsTouchesInView = false
         pan.delegate = self
         view.addGestureRecognizer(pan)
+
+        // 长按：临时倍速
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.35
+        hold.allowableMovement = 12
+        hold.cancelsTouchesInView = false
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
     }
 
     private func buildTopBar() {
@@ -797,23 +806,38 @@ final class PlayerViewController: UIViewController {
         playTap()
     }
 
+    /// 长按临时倍速，松开恢复成当前设置的速度
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard !holdingSpeed else { return }
+            holdingSpeed = true
+            player.rate = 3.0
+            hudShow("长按中 · 3.0× 倍速")
+        case .ended, .cancelled, .failed:
+            guard holdingSpeed else { return }
+            holdingSpeed = false
+            player.rate = speeds[speedIndex]
+            hudShow(String(format: "%.2g× 倍速", speeds[speedIndex]))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.hideHud()
+            }
+        default:
+            break
+        }
+    }
+
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
         let p = g.translation(in: view)
         switch g.state {
         case .began:
+            // 只有横向滑动有效：左右滑进度。竖向不再调亮度/音量
             if abs(p.x) > abs(p.y) {
                 panMode = 1
                 seekStartTime = player.currentTime().seconds
                 isSeeking = true
             } else {
-                let location = g.location(in: view)
-                if location.x < view.bounds.width / 2 {
-                    panMode = 2
-                    panBrightness = UIScreen.main.brightness
-                } else {
-                    panMode = 3
-                    panVolume = currentVolume()
-                }
+                panMode = 0
             }
         case .changed:
             if panMode == 1 {
@@ -824,14 +848,6 @@ final class PlayerViewController: UIViewController {
                     currentLabel.text = Theme.duration(target)
                     hudShow("\(Theme.duration(target)) / \(Theme.duration(d))")
                 }
-            } else if panMode == 2 {
-                let delta = -p.y / max(1, view.bounds.height)
-                UIScreen.main.brightness = min(1.0, max(0.02, panBrightness + delta))
-                hudShow("亮度 \(Int(UIScreen.main.brightness * 100))%")
-            } else if panMode == 3 {
-                let delta = Float(-p.y / max(1, view.bounds.height))
-                setVolume(min(1.0, max(0.0, panVolume + delta)))
-                hudShow("音量 \(Int(min(1, max(0, panVolume + delta)) * 100))%")
             }
         case .ended, .cancelled:
             if panMode == 1 {
@@ -1063,6 +1079,12 @@ final class PlayerViewController: UIViewController {
 // MARK: - 手势过滤（避免吃掉控件区的点击/拖动）
 
 extension PlayerViewController: UIGestureRecognizerDelegate {
+
+    func gestureRecognizer(_ a: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
+        if a is UILongPressGestureRecognizer || b is UILongPressGestureRecognizer { return true }
+        return false
+    }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         let p = touch.location(in: view)

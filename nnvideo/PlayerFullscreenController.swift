@@ -195,7 +195,7 @@ final class PlayerFullscreenController: UIViewController {
         stage.addSubview(hint)
 
         NSLayoutConstraint.activate([
-            closeBtn.topAnchor.constraint(equalTo: stage.topAnchor, constant: 10),
+            closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             closeBtn.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 14),
             closeBtn.widthAnchor.constraint(equalToConstant: 38),
             closeBtn.heightAnchor.constraint(equalToConstant: 38),
