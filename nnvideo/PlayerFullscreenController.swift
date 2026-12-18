@@ -7,17 +7,53 @@ enum AppOrientation {
 
     static var current: UIInterfaceOrientationMask { forced ?? .allButUpsideDown }
 
+    private static var activeScene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    }
+
     static func lock(_ mask: UIInterfaceOrientationMask) {
         forced = mask
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
-        guard let scene = scene else { return }
+        guard let scene = activeScene else { return }
         for w in scene.windows {
-            guard let root = w.rootViewController else { continue }
-            refreshStack(root)
+            if let root = w.rootViewController { refreshStack(root) }
         }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
-            Log.write("rotate fail \(err)")
+        // 放到下一帧：先让 setNeedsUpdate 生效，系统的几何请求才会被接受
+        DispatchQueue.main.async {
+            let target = concrete(mask)
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { err in
+                Log.write("rotate request failed: \(err)")
+                legacyRotate(target, scene: scene)
+            }
+            // 0.5 秒后还没转过去就兜底强转（这条在真机上最稳）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let now = scene.effectiveGeometry.interfaceOrientation
+                if now.isPortrait == target.contains(.portrait) { return }
+                Log.write("rotate fallback from \(now.rawValue)")
+                legacyRotate(target, scene: scene)
+            }
+        }
+    }
+
+    /// 把掩码收成系统能接受的具体方向（请求里给单个方向最可靠）
+    private static func concrete(_ mask: UIInterfaceOrientationMask) -> UIInterfaceOrientationMask {
+        if mask.contains(.landscape) {
+            return UIDevice.current.orientation == .landscapeLeft ? .landscapeLeft : .landscapeRight
+        }
+        return .portrait
+    }
+
+    /// 兜底：直接改设备方向再请求一次旋转
+    private static func legacyRotate(_ mask: UIInterfaceOrientationMask, scene: UIWindowScene) {
+        let target: UIInterfaceOrientation
+        if mask.contains(.landscape) {
+            target = (UIDevice.current.orientation == .landscapeLeft) ? .landscapeLeft : .landscapeRight
+        } else {
+            target = .portrait
+        }
+        UIDevice.current.setValue(NSNumber(value: target.rawValue), forKey: "orientation")
+        for w in scene.windows {
+            if let root = w.rootViewController { refreshStack(root) }
         }
         UIViewController.attemptRotationToDeviceOrientation()
     }
@@ -28,6 +64,7 @@ private func refreshStack(_ vc: UIViewController) {
     for child in vc.children { refreshStack(child) }
     if let presented = vc.presentedViewController { refreshStack(presented) }
 }
+
 /// 全屏播放容器：接管播放器视图、右上角常驻关闭按钮
 /// 进入：先放大到铺满，再请求系统横屏（系统自带转屏动画，就是过渡）
 /// 万一系统拒绝转屏，兜底把画面自己转 90°
