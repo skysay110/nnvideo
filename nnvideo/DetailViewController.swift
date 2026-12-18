@@ -38,6 +38,7 @@ final class DetailViewController: UIViewController {
     private var descMore: UIButton?
     private var descOpen = false
     private var sourceBar: ChipBar?
+    private var sourceButtons: [UIButton] = []
     private var playButton: PrimaryButton?
     private var continueButton: GlassButton?
     private var detailData: [String: Any]?
@@ -82,83 +83,67 @@ final class DetailViewController: UIViewController {
         view.addSubview(scroll)
 
         stack.axis = .vertical
-        stack.spacing = 20
+        stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
 
-        hero.translatesAutoresizingMaskIntoConstraints = false
-        hero.clipsToBounds = true
-        scroll.addSubview(hero)
-        hero.addSubview(heroImage)
-        hero.addSubview(heroBlur)
-        hero.addSubview(heroFade)
+        // 顶部播放区：全宽 16:9，未播放时显示海报
+        playerBox.backgroundColor = .black
+        playerBox.clipsToBounds = true
+        playerBox.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(playerBox)
 
         heroImage.contentMode = .scaleAspectFill
         heroImage.clipsToBounds = true
-        heroImage.backgroundColor = Theme.surface
+        heroImage.backgroundColor = .black
         heroImage.translatesAutoresizingMaskIntoConstraints = false
+        playerBox.addSubview(heroImage)
 
-        heroBlur.translatesAutoresizingMaskIntoConstraints = false
-        heroFade.translatesAutoresizingMaskIntoConstraints = false
+        let replay = UIButton(type: .system)
+        replay.setImage(UIImage(systemName: "play.circle.fill"), for: .normal)
+        replay.tintColor = UIColor(white: 1, alpha: 0.92)
+        replay.addTarget(self, action: #selector(tapPlay), for: .touchUpInside)
+        replay.translatesAutoresizingMaskIntoConstraints = false
+        playerBox.addSubview(replay)
 
-        poster.contentMode = .scaleAspectFill
-        poster.clipsToBounds = true
-        poster.layer.cornerRadius = 12
-        poster.layer.cornerCurve = .continuous
-        poster.layer.borderWidth = 1
-        poster.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
-        poster.backgroundColor = Theme.surface
-        poster.translatesAutoresizingMaskIntoConstraints = false
-        hero.addSubview(poster)
+        let h = floor(UIScreen.main.bounds.width * 9 / 16)
+        let ph = playerBox.heightAnchor.constraint(equalToConstant: h)
+        playerHeightC = ph
 
-        nameLabel.text = fallbackName
-        nameLabel.font = Theme.font(19, .heavy)
-        nameLabel.textColor = Theme.txt
-        nameLabel.numberOfLines = 2
-        nameLabel.layer.shadowColor = UIColor.black.cgColor
-        nameLabel.layer.shadowOpacity = 0.55
-        nameLabel.layer.shadowRadius = 5
-        nameLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        NSLayoutConstraint.activate([
+            playerBox.topAnchor.constraint(equalTo: view.topAnchor),
+            playerBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            playerBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ph,
 
-        metaLabel.font = Theme.font(11.5)
-        metaLabel.textColor = UIColor(white: 0.84, alpha: 1)
-        metaLabel.numberOfLines = 2
+            heroImage.topAnchor.constraint(equalTo: playerBox.topAnchor),
+            heroImage.leadingAnchor.constraint(equalTo: playerBox.leadingAnchor),
+            heroImage.trailingAnchor.constraint(equalTo: playerBox.trailingAnchor),
+            heroImage.bottomAnchor.constraint(equalTo: playerBox.bottomAnchor),
 
-        scoreLabel.font = Theme.numFont(12, .semibold)
-        scoreLabel.textColor = Theme.gold
+            replay.centerXAnchor.constraint(equalTo: playerBox.centerXAnchor),
+            replay.centerYAnchor.constraint(equalTo: playerBox.centerYAnchor),
+            replay.widthAnchor.constraint(equalToConstant: 52),
+            replay.heightAnchor.constraint(equalToConstant: 52),
 
-        textBox.axis = .vertical
-        textBox.spacing = 5
-        textBox.alignment = .leading
-        textBox.translatesAutoresizingMaskIntoConstraints = false
-        textBox.addArrangedSubview(nameLabel)
-        textBox.addArrangedSubview(metaLabel)
-        textBox.addArrangedSubview(scoreLabel)
-        hero.addSubview(textBox)
+            scroll.topAnchor.constraint(equalTo: playerBox.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -50)
+        ])
 
         view.addSubview(backButton)
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
-
-        topFade.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topFade)
-
-        playerBox.backgroundColor = .black
-        playerBox.clipsToBounds = true
-        playerBox.isHidden = true
-        playerBox.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(playerBox)
-
-        let ph = playerBox.heightAnchor.constraint(equalToConstant: 0)
-        playerHeightC = ph
         NSLayoutConstraint.activate([
-            playerBox.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            playerBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            playerBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            ph
+            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4)
         ])
-        view.bringSubviewToFront(playerBox)
-        view.bringSubviewToFront(backButton)
 
         tipView.translatesAutoresizingMaskIntoConstraints = false
         tipView.alpha = 0
@@ -173,54 +158,6 @@ final class DetailViewController: UIViewController {
         tipView.content.addSubview(tipLabel)
 
         NSLayoutConstraint.activate([
-            heroImage.topAnchor.constraint(equalTo: hero.topAnchor),
-            heroImage.leadingAnchor.constraint(equalTo: hero.leadingAnchor),
-            heroImage.trailingAnchor.constraint(equalTo: hero.trailingAnchor),
-            heroImage.bottomAnchor.constraint(equalTo: hero.bottomAnchor),
-
-            heroBlur.topAnchor.constraint(equalTo: hero.topAnchor),
-            heroBlur.leadingAnchor.constraint(equalTo: hero.leadingAnchor),
-            heroBlur.trailingAnchor.constraint(equalTo: hero.trailingAnchor),
-            heroBlur.bottomAnchor.constraint(equalTo: hero.bottomAnchor),
-
-            heroFade.topAnchor.constraint(equalTo: hero.topAnchor),
-            heroFade.leadingAnchor.constraint(equalTo: hero.leadingAnchor),
-            heroFade.trailingAnchor.constraint(equalTo: hero.trailingAnchor),
-            heroFade.bottomAnchor.constraint(equalTo: hero.bottomAnchor),
-
-            poster.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 18),
-            poster.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -18),
-            poster.widthAnchor.constraint(equalToConstant: 100),
-            poster.heightAnchor.constraint(equalToConstant: 150),
-
-            textBox.leadingAnchor.constraint(equalTo: poster.trailingAnchor, constant: 14),
-            textBox.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -16),
-            textBox.bottomAnchor.constraint(equalTo: poster.bottomAnchor, constant: -2),
-
-            scroll.topAnchor.constraint(equalTo: view.topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            stack.topAnchor.constraint(equalTo: hero.bottomAnchor, constant: 18),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -50),
-
-            hero.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            hero.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            hero.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            hero.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            hero.heightAnchor.constraint(equalToConstant: 250),
-
-            topFade.topAnchor.constraint(equalTo: view.topAnchor),
-            topFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topFade.heightAnchor.constraint(equalToConstant: 120),
-
-            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-
             tipView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             tipView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 54),
             tipView.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -40),
@@ -234,16 +171,16 @@ final class DetailViewController: UIViewController {
         if !fallbackPic.isEmpty {
             ImageStore.shared.image(for: fallbackPic) { [weak self] img in
                 self?.heroImage.image = img
-                self?.poster.image = img
             }
         }
+    }
 
-        let loading = UILabel()
-        loading.text = "加载中…"
-        loading.font = Theme.font(12.5)
-        loading.textColor = Theme.faint
-        loading.textAlignment = .center
-        stack.addArrangedSubview(loading)
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let h = floor(view.bounds.width * 9 / 16)
+        if let c = playerHeightC, abs(c.constant - h) > 0.5 {
+            c.constant = h
+        }
     }
 
     @objc private func goBack() {
@@ -301,6 +238,7 @@ final class DetailViewController: UIViewController {
         sourceBar = nil
         playButton = nil
         continueButton = nil
+        sourceButtons = []
         selectedEpisode = -1
 
         let name = API.text(d["vod_name"])
@@ -309,123 +247,102 @@ final class DetailViewController: UIViewController {
 
         let pic = API.text(d["vod_pic"])
         currentPic = pic.isEmpty ? fallbackPic : pic
-        if !pic.isEmpty {
-            ImageStore.shared.image(for: pic) { [weak self] img in
+        if !currentPic.isEmpty {
+            ImageStore.shared.image(for: currentPic) { [weak self] img in
                 self?.heroImage.image = img
-                self?.poster.image = img
             }
         }
 
+        // 1. 视频 / 评论 tab + 发弹幕
+        let tabs = makeTabRow()
+        stack.addArrangedSubview(tabs)
+        stack.setCustomSpacing(12, after: tabs)
+
+        // 2. 线路提示条
+        let tips = makeTipsBar("放的时候可以尝试切换网络，或者换条线路，会更顺一些")
+        stack.addArrangedSubview(tips)
+        stack.setCustomSpacing(16, after: tips)
+
+        // 3. 标题
+        nameLabel.font = Theme.font(19, .heavy)
+        nameLabel.textColor = .white
+        nameLabel.numberOfLines = 2
+        nameLabel.layer.shadowOpacity = 0
+        nameLabel.layer.shadowRadius = 0
+        stack.addArrangedSubview(nameLabel)
+        stack.setCustomSpacing(6, after: nameLabel)
+
+        // 4. 元信息 + 简介入口
         var bits: [String] = []
-        for k in ["vod_year", "vod_area", "vod_remarks", "vod_lang"] where !API.text(d[k]).isEmpty {
+        for k in ["vod_year", "vod_area", "vod_class"] where !API.text(d[k]).isEmpty {
             bits.append(API.text(d[k]))
         }
-        let total = API.text(d["vod_total"])
-        if !total.isEmpty { bits.append("共 \(total) 集") }
-        metaLabel.text = bits.joined(separator: " · ")
-
+        if bits.isEmpty {
+            for k in ["vod_year", "vod_area", "vod_type_name"] where !API.text(d[k]).isEmpty {
+                bits.append(API.text(d[k]))
+            }
+        }
         let score = API.text(d["vod_douban_score"])
         if !score.isEmpty && score != "0" && score != "0.0" {
-            scoreLabel.text = "★ " + score
-            scoreLabel.isHidden = false
-        } else {
-            scoreLabel.isHidden = true
+            bits.append("★ " + score)
         }
+        metaLabel.text = bits.joined(separator: " / ")
+        metaLabel.font = Theme.font(12)
+        metaLabel.textColor = UIColor(white: 1, alpha: 0.5)
+        metaLabel.numberOfLines = 1
 
-        sources = DetailViewController.parseSources(d)
-        sourceIndex = 0
+        let metaRow = UIView()
+        metaRow.translatesAutoresizingMaskIntoConstraints = false
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+        metaRow.addSubview(metaLabel)
 
-        // 继续观看：读取本地历史
-        if let rec = HistoryStore.shared.record(vodId) {
-            if let idx = sources.firstIndex(where: { $0.playerId == rec.playerId }) {
-                sourceIndex = idx
-            }
-            if rec.position > 5 {
-                let btn = GlassButton(title: "继续观看 \(Theme.duration(rec.position))", icon: "play.circle")
-                btn.addTarget(self, action: #selector(tapContinue), for: .touchUpInside)
-                btn.heightAnchor.constraint(equalToConstant: 46).isActive = true
-                stack.addArrangedSubview(btn)
-                continueButton = btn
-                selectedEpisode = rec.index
-            }
-        }
+        let intro = UIButton(type: .system)
+        intro.setTitle("简介 >", for: .normal)
+        intro.setTitleColor(UIColor(white: 1, alpha: 0.45), for: .normal)
+        intro.titleLabel?.font = Theme.font(12)
+        intro.addTarget(self, action: #selector(tapIntro), for: .touchUpInside)
+        intro.translatesAutoresizingMaskIntoConstraints = false
+        metaRow.addSubview(intro)
 
-        // 立即播放
-        let play = PrimaryButton(title: "立即播放", icon: "play.fill")
-        play.heightAnchor.constraint(equalToConstant: 52).isActive = true
-        play.addTarget(self, action: #selector(tapPlay), for: .touchUpInside)
-        stack.addArrangedSubview(play)
-        playButton = play
+        NSLayoutConstraint.activate([
+            metaRow.heightAnchor.constraint(equalToConstant: 24),
+            metaLabel.leadingAnchor.constraint(equalTo: metaRow.leadingAnchor),
+            metaLabel.centerYAnchor.constraint(equalTo: metaRow.centerYAnchor),
+            metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: intro.leadingAnchor, constant: -8),
+            intro.trailingAnchor.constraint(equalTo: metaRow.trailingAnchor),
+            intro.centerYAnchor.constraint(equalTo: metaRow.centerYAnchor)
+        ])
+        stack.addArrangedSubview(metaRow)
+        stack.setCustomSpacing(14, after: metaRow)
 
-        // 简介
-        let content = API.text(d["vod_content"])
-        if !content.isEmpty {
-            let card = GlassView(tone: .regular, radius: 20)
-            card.translatesAutoresizingMaskIntoConstraints = false
-            let box = UIStackView()
-            box.axis = .vertical
-            box.spacing = 8
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.addArrangedSubview(sectionTitle("剧情简介"))
-            card.content.addSubview(box)
-
-            let lab = UILabel()
-            lab.text = content
-            lab.font = Theme.font(12.5)
-            lab.textColor = Theme.body
-            lab.numberOfLines = 4
-            lab.lineBreakMode = .byTruncatingTail
-            box.addArrangedSubview(lab)
-            descLabel = lab
-
-            let more = UIButton(type: .system)
-            more.setTitle("展开全部", for: .normal)
-            more.titleLabel?.font = Theme.font(12, .semibold)
-            more.setTitleColor(Theme.accent, for: .normal)
-            more.contentHorizontalAlignment = .left
-            more.addTarget(self, action: #selector(toggleDesc), for: .touchUpInside)
-            box.addArrangedSubview(more)
-            descMore = more
-
-            NSLayoutConstraint.activate([
-                box.topAnchor.constraint(equalTo: card.content.topAnchor, constant: 14),
-                box.leadingAnchor.constraint(equalTo: card.content.leadingAnchor, constant: 14),
-                box.trailingAnchor.constraint(equalTo: card.content.trailingAnchor, constant: -14),
-                box.bottomAnchor.constraint(equalTo: card.content.bottomAnchor, constant: -14)
-            ])
-            stack.addArrangedSubview(card)
-        }
+        // 5. 功能行
+        let fnRow = makeFunctionRow()
+        stack.addArrangedSubview(fnRow)
+        stack.setCustomSpacing(18, after: fnRow)
 
         if sources.isEmpty {
-            stack.addArrangedSubview(sectionTitle("播放列表"))
             let e = UILabel()
             e.text = "该内容暂无可用播放源"
             e.font = Theme.font(12.5)
-            e.textColor = Theme.faint
+            e.textColor = UIColor(white: 1, alpha: 0.4)
             stack.addArrangedSubview(e)
-            play.isEnabled = false
-            play.alpha = 0.45
             return
         }
 
-        if sources.count > 1 {
-            let box = UIStackView()
-            box.axis = .vertical
-            box.spacing = 8
-            box.addArrangedSubview(sectionTitle("播放源"))
-            let bar = ChipBar(style: .soft)
-            bar.setItems(sources.map { DetailViewController.sourceLabel($0.playerId) }, selected: sourceIndex)
-            bar.onSelect = { [weak self] idx in
-                guard let self = self else { return }
-                self.sourceIndex = max(0, min(idx, self.sources.count - 1))
-                self.selectedEpisode = -1
-                self.reloadEpisodes()
-            }
-            box.addArrangedSubview(bar)
-            sourceBar = bar
-            stack.addArrangedSubview(box)
+        // 6. 播放源
+        let srcBox = UIStackView()
+        srcBox.axis = .vertical
+        srcBox.spacing = 8
+        for (i, src) in sources.enumerated() {
+            let card = makeSourceCard(i, src)
+            sourceButtons.append(card)
+            srcBox.addArrangedSubview(card)
         }
+        stack.addArrangedSubview(srcBox)
+        styleSources()
+        stack.setCustomSpacing(18, after: srcBox)
 
+        // 7. 选集
         let epBox = UIView()
         epBox.translatesAutoresizingMaskIntoConstraints = false
 
@@ -458,8 +375,378 @@ final class DetailViewController: UIViewController {
         ])
 
         stack.addArrangedSubview(epBox)
+        stack.setCustomSpacing(20, after: epBox)
         reloadEpisodes()
+
+        // 8. 温馨提示
+        stack.addArrangedSubview(makeWarmCard())
+        stack.setCustomSpacing(22, after: stack.arrangedSubviews.last!)
+
+        // 9. 详情介绍
+        let head = UILabel()
+        head.text = "◀ ◀  详情介绍  ▶ ▶"
+        head.font = Theme.font(12.5, .semibold)
+        head.textColor = UIColor(white: 1, alpha: 0.35)
+        head.textAlignment = .center
+        stack.addArrangedSubview(head)
+        stack.setCustomSpacing(12, after: head)
+
+        let infoRows: [(String, String)] = [
+            ("导演", API.text(d["vod_director"])),
+            ("主演", API.text(d["vod_actor"])),
+            ("类型", API.text(d["vod_class"]).isEmpty ? API.text(d["type_name"]) : API.text(d["vod_class"])),
+            ("地区", API.text(d["vod_area"])),
+            ("年份", API.text(d["vod_year"])),
+            ("状态", API.text(d["vod_remarks"]))
+        ]
+        let infoCard = GlassView(tone: .regular, radius: 16)
+        infoCard.translatesAutoresizingMaskIntoConstraints = false
+        let infoBox = UIStackView()
+        infoBox.axis = .vertical
+        infoBox.spacing = 10
+        infoBox.translatesAutoresizingMaskIntoConstraints = false
+        infoCard.content.addSubview(infoBox)
+        for (k, v) in infoRows where !v.isEmpty {
+            let line = UIView()
+            line.translatesAutoresizingMaskIntoConstraints = false
+            let key = UILabel()
+            key.text = k
+            key.font = Theme.font(12.5)
+            key.textColor = UIColor(white: 1, alpha: 0.42)
+            key.translatesAutoresizingMaskIntoConstraints = false
+            line.addSubview(key)
+            let val = UILabel()
+            val.text = v
+            val.font = Theme.font(12.5)
+            val.textColor = UIColor(white: 1, alpha: 0.82)
+            val.numberOfLines = 2
+            val.translatesAutoresizingMaskIntoConstraints = false
+            line.addSubview(val)
+            NSLayoutConstraint.activate([
+                key.leadingAnchor.constraint(equalTo: line.leadingAnchor),
+                key.topAnchor.constraint(equalTo: line.topAnchor),
+                key.widthAnchor.constraint(equalToConstant: 42),
+                val.leadingAnchor.constraint(equalTo: key.trailingAnchor, constant: 10),
+                val.trailingAnchor.constraint(equalTo: line.trailingAnchor),
+                val.topAnchor.constraint(equalTo: line.topAnchor),
+                val.bottomAnchor.constraint(equalTo: line.bottomAnchor),
+                key.bottomAnchor.constraint(lessThanOrEqualTo: line.bottomAnchor)
+            ])
+            infoBox.addArrangedSubview(line)
+        }
+        NSLayoutConstraint.activate([
+            infoBox.topAnchor.constraint(equalTo: infoCard.content.topAnchor, constant: 14),
+            infoBox.leadingAnchor.constraint(equalTo: infoCard.content.leadingAnchor, constant: 14),
+            infoBox.trailingAnchor.constraint(equalTo: infoCard.content.trailingAnchor, constant: -14),
+            infoBox.bottomAnchor.constraint(equalTo: infoCard.content.bottomAnchor, constant: -14)
+        ])
+        if infoBox.arrangedSubviews.isEmpty {
+            let none = UILabel()
+            none.text = "暂无作品信息"
+            none.font = Theme.font(12.5)
+            none.textColor = UIColor(white: 1, alpha: 0.35)
+            infoBox.addArrangedSubview(none)
+        }
+        stack.addArrangedSubview(infoCard)
+        stack.setCustomSpacing(14, after: infoCard)
+
+        // 10. 剧情简介
+        let content = API.text(d["vod_content"])
+        if !content.isEmpty {
+            let card = GlassView(tone: .regular, radius: 16)
+            card.translatesAutoresizingMaskIntoConstraints = false
+            let box = UIStackView()
+            box.axis = .vertical
+            box.spacing = 8
+            box.translatesAutoresizingMaskIntoConstraints = false
+            box.addArrangedSubview(sectionTitle("剧情简介"))
+            card.content.addSubview(box)
+
+            let lab = UILabel()
+            lab.text = content
+            lab.font = Theme.font(12.5)
+            lab.textColor = Theme.body
+            lab.numberOfLines = descOpen ? 0 : 4
+            lab.lineBreakMode = .byTruncatingTail
+            box.addArrangedSubview(lab)
+            descLabel = lab
+
+            let more = UIButton(type: .system)
+            more.setTitle(descOpen ? "收起" : "展开全部", for: .normal)
+            more.titleLabel?.font = Theme.font(12, .semibold)
+            more.setTitleColor(Theme.green, for: .normal)
+            more.contentHorizontalAlignment = .left
+            more.addTarget(self, action: #selector(toggleDesc), for: .touchUpInside)
+            box.addArrangedSubview(more)
+            descMore = more
+
+            NSLayoutConstraint.activate([
+                box.topAnchor.constraint(equalTo: card.content.topAnchor, constant: 14),
+                box.leadingAnchor.constraint(equalTo: card.content.leadingAnchor, constant: 14),
+                box.trailingAnchor.constraint(equalTo: card.content.trailingAnchor, constant: -14),
+                box.bottomAnchor.constraint(equalTo: card.content.bottomAnchor, constant: -14)
+            ])
+            stack.addArrangedSubview(card)
+        }
+
         scheduleAutoPlay()
+    }
+
+    // MARK: - 详情页组件
+
+    private func makeTabRow() -> UIView {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let active = UILabel()
+        active.text = "视频"
+        active.font = Theme.font(16, .heavy)
+        active.textColor = .white
+        active.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(active)
+
+        let bar = UIView()
+        bar.backgroundColor = Theme.green
+        bar.layer.cornerRadius = 1.5
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(bar)
+
+        let comment = UILabel()
+        comment.text = "评论"
+        comment.font = Theme.font(16, .semibold)
+        comment.textColor = UIColor(white: 1, alpha: 0.4)
+        comment.isUserInteractionEnabled = true
+        comment.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(comment)
+        comment.addGestureRecognizer(TapBlock { [weak self] in
+            self?.flashTip("评论功能即将开放")
+        })
+
+        let pill = UIButton(type: .system)
+        var c = UIButton.Configuration.filled()
+        c.title = "点我发弹幕"
+        c.image = UIImage(systemName: "dot.radiowaves.left.and.right")
+        c.imagePadding = 5
+        c.cornerStyle = .capsule
+        c.baseBackgroundColor = UIColor(white: 1, alpha: 0.10)
+        c.baseForegroundColor = UIColor(white: 1, alpha: 0.85)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        pill.configuration = c
+        pill.addTarget(self, action: #selector(tapDanmakuPill), for: .touchUpInside)
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(pill)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 38),
+            active.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            active.centerYAnchor.constraint(equalTo: row.centerYAnchor, constant: -4),
+            bar.topAnchor.constraint(equalTo: active.bottomAnchor, constant: 4),
+            bar.leadingAnchor.constraint(equalTo: active.leadingAnchor),
+            bar.widthAnchor.constraint(equalToConstant: 16),
+            bar.heightAnchor.constraint(equalToConstant: 2.5),
+
+            comment.leadingAnchor.constraint(equalTo: active.trailingAnchor, constant: 22),
+            comment.centerYAnchor.constraint(equalTo: active.centerYAnchor),
+
+            pill.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            pill.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        return row
+    }
+
+    private func makeTipsBar(_ text: String) -> UIView {
+        let box = UIView()
+        box.backgroundColor = UIColor(white: 1, alpha: 0.07)
+        box.layer.cornerRadius = 8
+        box.layer.cornerCurve = .continuous
+        box.translatesAutoresizingMaskIntoConstraints = false
+
+        let lab = UILabel()
+        lab.text = text
+        lab.font = Theme.font(11.5)
+        lab.textColor = UIColor(white: 1, alpha: 0.55)
+        lab.numberOfLines = 0
+        lab.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(lab)
+
+        NSLayoutConstraint.activate([
+            lab.topAnchor.constraint(equalTo: box.topAnchor, constant: 9),
+            lab.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -9),
+            lab.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            lab.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12)
+        ])
+        return box
+    }
+
+    private func makeFunctionRow() -> UIView {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let items: [(String, String)] = [
+            ("催更", "bolt.fill"),
+            ("收藏", "star"),
+            ("下载", "arrow.down.circle"),
+            ("分享", "square.and.arrow.up"),
+            ("一起看", "person.2.fill")
+        ]
+        let line = UIStackView()
+        line.axis = .horizontal
+        line.distribution = .fillEqually
+        line.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(line)
+
+        for (i, item) in items.enumerated() {
+            let box = UIView()
+            box.tag = i
+            box.isUserInteractionEnabled = true
+            box.translatesAutoresizingMaskIntoConstraints = false
+
+            let icon = UIImageView(image: UIImage(systemName: item.1))
+            icon.tintColor = UIColor(white: 1, alpha: 0.88)
+            icon.contentMode = .scaleAspectFit
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(icon)
+
+            let lab = UILabel()
+            lab.text = item.0
+            lab.font = Theme.font(11.5)
+            lab.textColor = UIColor(white: 1, alpha: 0.75)
+            lab.textAlignment = .center
+            lab.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(lab)
+
+            NSLayoutConstraint.activate([
+                box.heightAnchor.constraint(equalToConstant: 56),
+                icon.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                icon.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
+                icon.widthAnchor.constraint(equalToConstant: 23),
+                icon.heightAnchor.constraint(equalToConstant: 23),
+                lab.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                lab.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 7)
+            ])
+            box.addGestureRecognizer(TapBlock { [weak self] in
+                self?.handleFunction(i)
+            })
+            line.addArrangedSubview(box)
+        }
+
+        NSLayoutConstraint.activate([
+            line.topAnchor.constraint(equalTo: row.topAnchor),
+            line.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            line.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            row.heightAnchor.constraint(equalToConstant: 56)
+        ])
+        return row
+    }
+
+    private func handleFunction(_ idx: Int) {
+        switch idx {
+        case 0:
+            flashTip("已经帮你去催了，片方收到就更快了")
+        case 1:
+            let key = "fav." + vodId
+            let on = !UserDefaults.standard.bool(forKey: key)
+            UserDefaults.standard.set(on, forKey: key)
+            flashTip(on ? "已收藏，在「我的」里能找到" : "已取消收藏")
+        case 2:
+            flashTip("下载功能还在接，先用播放器缓存")
+        case 3:
+            let vc = UIActivityViewController(activityItems: [fallbackName], applicationActivities: nil)
+            present(vc, animated: true, completion: nil)
+        default:
+            flashTip("一起看需要先登录，后面会开放")
+        }
+    }
+
+    private func makeSourceCard(_ idx: Int, _ src: PlaySource) -> UIButton {
+        let card = UIButton(type: .system)
+        card.tag = idx
+        var c = UIButton.Configuration.plain()
+        c.title = "\(DetailViewController.sourceLabel(src.playerId)) · \(src.episodes.count)个视频"
+        c.image = UIImage(systemName: "play.rectangle.fill")
+        c.imagePadding = 9
+        c.baseForegroundColor = .white
+        c.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+        card.configuration = c
+        card.contentHorizontalAlignment = .leading
+        card.layer.cornerRadius = 12
+        card.layer.cornerCurve = .continuous
+        card.backgroundColor = UIColor(white: 1, alpha: 0.06)
+        card.addTarget(self, action: #selector(tapSource(_:)), for: .touchUpInside)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        return card
+    }
+
+    private func styleSources() {
+        for (i, b) in sourceButtons.enumerated() {
+            let on = i == sourceIndex
+            b.backgroundColor = on ? Theme.green.withAlphaComponent(0.16) : UIColor(white: 1, alpha: 0.06)
+            b.layer.borderWidth = on ? 1 : 0
+            b.layer.borderColor = Theme.green.cgColor
+        }
+    }
+
+    @objc private func tapSource(_ b: UIButton) {
+        guard b.tag < sources.count else { return }
+        sourceIndex = b.tag
+        selectedEpisode = -1
+        styleSources()
+        reloadEpisodes()
+    }
+
+    @objc private func tapDanmakuPill() {
+        guard let p = inlinePlayer else {
+            flashTip("先点播放，弹幕就来了")
+            return
+        }
+        p.showDanmakuBar()
+    }
+
+    @objc private func tapIntro() {
+        descOpen = true
+        descLabel?.numberOfLines = 0
+        descMore?.setTitle("收起", for: .normal)
+        let target = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        scroll.setContentOffset(CGPoint(x: 0, y: target), animated: true)
+    }
+
+    private func makeWarmCard() -> UIView {
+        let card = UIView()
+        card.backgroundColor = UIColor(white: 1, alpha: 0.05)
+        card.layer.cornerRadius = 14
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let head = UILabel()
+        head.text = "✦  温馨提示  ✦"
+        head.font = Theme.font(12.5, .semibold)
+        head.textColor = Theme.gold
+        head.textAlignment = .center
+        head.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(head)
+
+        let body = UILabel()
+        body.text = "视频来自网络收集，仅供学习交流。若遇到卡顿，切到其它线路通常就好了。"
+        body.font = Theme.font(11.5)
+        body.textColor = UIColor(white: 1, alpha: 0.45)
+        body.numberOfLines = 0
+        body.textAlignment = .center
+        body.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(body)
+
+        NSLayoutConstraint.activate([
+            head.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            head.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            head.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+
+            body.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 8),
+            body.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            body.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            body.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14)
+        ])
+        return card
     }
 
     /// 进页面就自动开播（有历史则从上次位置续播）
@@ -646,25 +933,14 @@ final class DetailViewController: UIViewController {
     }
 
     private func showPlayerBox(_ show: Bool) {
-        guard playerVisible != show else { return }
         playerVisible = show
-        let h = floor(UIScreen.main.bounds.width * 9 / 16)
-        view.layoutIfNeeded()
-        let safeTop = view.safeAreaInsets.top > 1 ? view.safeAreaInsets.top : 47
-        let inset = show ? (safeTop + h) : 0
-        playerBox.isHidden = !show
-        playerHeightC?.constant = show ? h : 0
-        scroll.contentInset.top = inset
-        scroll.scrollIndicatorInsets.top = inset
-        backButton.isHidden = show
-        topFade.isHidden = show
-        UIView.animate(withDuration: 0.28) { self.view.layoutIfNeeded() }
-        if show {
-            scroll.setContentOffset(CGPoint(x: 0, y: -inset), animated: true)
-        } else {
-            scroll.setContentOffset(.zero, animated: true)
-        }
+        playerBox.isHidden = false
+        let h = floor(view.bounds.width * 9 / 16)
+        playerHeightC?.constant = h
+        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
     }
+
+    /// 内嵌 ↔ 全屏
 
     /// 内嵌 ↔ 全屏
     private func toggleFullscreen(_ p: PlayerViewController) {

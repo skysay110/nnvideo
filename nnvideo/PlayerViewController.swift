@@ -933,7 +933,7 @@ final class PlayerViewController: UIViewController {
             : UIColor(white: 1, alpha: 0.12)).cgColor
     }
 
-    private func showDanmakuBar() {
+    func showDanmakuBar() {
         danmakuBar.alpha = 1
         danmakuBar.focus()
     }
