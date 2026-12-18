@@ -555,20 +555,6 @@ final class DetailViewController: UIViewController {
             self?.flashTip("评论功能即将开放")
         })
 
-        let pill = UIButton(type: .system)
-        var c = UIButton.Configuration.filled()
-        c.title = "点我发弹幕"
-        c.image = UIImage(systemName: "dot.radiowaves.left.and.right")
-        c.imagePadding = 5
-        c.cornerStyle = .capsule
-        c.baseBackgroundColor = UIColor(white: 1, alpha: 0.10)
-        c.baseForegroundColor = UIColor(white: 1, alpha: 0.85)
-        c.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-        pill.configuration = c
-        pill.addTarget(self, action: #selector(tapDanmakuPill), for: .touchUpInside)
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(pill)
-
         NSLayoutConstraint.activate([
             row.heightAnchor.constraint(equalToConstant: 38),
             active.leadingAnchor.constraint(equalTo: row.leadingAnchor),
@@ -579,10 +565,7 @@ final class DetailViewController: UIViewController {
             bar.heightAnchor.constraint(equalToConstant: 2.5),
 
             comment.leadingAnchor.constraint(equalTo: active.trailingAnchor, constant: 22),
-            comment.centerYAnchor.constraint(equalTo: active.centerYAnchor),
-
-            pill.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            pill.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+            comment.centerYAnchor.constraint(equalTo: active.centerYAnchor)
         ])
         return row
     }
@@ -685,8 +668,7 @@ final class DetailViewController: UIViewController {
         case 2:
             flashTip("下载功能还在接，先用播放器缓存")
         case 3:
-            let vc = UIActivityViewController(activityItems: [fallbackName], applicationActivities: nil)
-            present(vc, animated: true, completion: nil)
+            flashTip("分享功能还没开放")
         default:
             flashTip("一起看需要先登录，后面会开放")
         }
@@ -727,14 +709,6 @@ final class DetailViewController: UIViewController {
         selectedEpisode = -1
         styleSources()
         reloadEpisodes()
-    }
-
-    @objc private func tapDanmakuPill() {
-        guard let p = inlinePlayer else {
-            flashTip("先点播放，弹幕就来了")
-            return
-        }
-        p.showDanmakuBar()
     }
 
     @objc private func tapIntro() {

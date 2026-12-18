@@ -17,7 +17,6 @@ final class MainViewController: UIViewController {
     private let refreshButton = UIButton(type: .system)
     private let catBar = TextTabBar()
     private let pager = UIScrollView()
-    private let fab = UIButton(type: .system)
 
     private var categories: [Category] = []
     private var tabs: [String] = ["推荐"]
@@ -89,19 +88,6 @@ final class MainViewController: UIViewController {
         pager.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pager)
 
-        fab.backgroundColor = Theme.green
-        fab.setImage(UIImage(systemName: "paperplane.fill"), for: .normal)
-        fab.tintColor = .black
-        fab.layer.cornerRadius = 26
-        fab.layer.cornerCurve = .continuous
-        fab.layer.shadowColor = Theme.green.cgColor
-        fab.layer.shadowOpacity = 0.5
-        fab.layer.shadowRadius = 12
-        fab.layer.shadowOffset = CGSize(width: 0, height: 4)
-        fab.addTarget(self, action: #selector(onFabTap), for: .touchUpInside)
-        fab.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(fab)
-
         spinner.color = UIColor(white: 1, alpha: 0.6)
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
@@ -139,11 +125,6 @@ final class MainViewController: UIViewController {
             pager.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             pager.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             pager.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            fab.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            fab.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -14),
-            fab.widthAnchor.constraint(equalToConstant: 52),
-            fab.heightAnchor.constraint(equalToConstant: 52),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             spinner.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 36)
@@ -264,10 +245,6 @@ final class MainViewController: UIViewController {
     @objc private func openHistory() {
         let vc = HistoryViewController()
         navigationController?.pushViewController(vc, animated: true)
-    }
-
-    @objc private func onFabTap() {
-        (pages[typeIndex] as? HomePageView)?.scrollToTop()
     }
 
     @objc private func onRefreshTap() {

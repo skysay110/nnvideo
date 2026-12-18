@@ -57,12 +57,10 @@ final class PlayerViewController: UIViewController {
     private let nextButton = UIButton(type: .system)
     private let speedButton = UIButton(type: .system)
     private let episodeButton = UIButton(type: .system)
-    private let danmakuBar = DanmakuInputBar()
     private let hud = GlassView(tone: .dark, radius: 18)
     private let hudLabel = UILabel()
 
     private var bottomConstraint: NSLayoutConstraint?
-    private var danmakuBottom: NSLayoutConstraint?
     private var hideTimer: Timer?
     private var lastSave: Double = 0
     private var lastVolumeFloat: Float?
@@ -511,13 +509,6 @@ final class PlayerViewController: UIViewController {
     }
 
     private func buildPanels() {
-        danmakuBar.translatesAutoresizingMaskIntoConstraints = false
-        danmakuBar.alpha = 0
-        danmakuBar.onSend = { [weak self] text, hex in
-            self?.sendDanmaku(text, hex: hex)
-        }
-        view.addSubview(danmakuBar)
-
         hud.translatesAutoresizingMaskIntoConstraints = false
         hud.alpha = 0
         hud.isUserInteractionEnabled = false
@@ -530,10 +521,6 @@ final class PlayerViewController: UIViewController {
         hud.content.addSubview(hudLabel)
 
         NSLayoutConstraint.activate([
-            danmakuBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            danmakuBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            danmakuBar.heightAnchor.constraint(equalToConstant: 48),
-
             hud.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             hud.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 74),
             hud.heightAnchor.constraint(equalToConstant: 34),
@@ -543,10 +530,6 @@ final class PlayerViewController: UIViewController {
             hudLabel.trailingAnchor.constraint(equalTo: hud.content.trailingAnchor, constant: -14),
             hudLabel.centerYAnchor.constraint(equalTo: hud.content.centerYAnchor)
         ])
-
-        let db = danmakuBar.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -6)
-        db.isActive = true
-        danmakuBottom = db
 
         volumeView.alpha = 0.01
         view.addSubview(volumeView)
@@ -569,13 +552,6 @@ final class PlayerViewController: UIViewController {
 
         NotificationCenter.default.addObserver(self, selector: #selector(didPlayToEnd),
                                                name: .AVPlayerItemDidPlayToEndTime, object: nil)
-    }
-
-    private func observeKeys() {
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
-                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide),
-                                               name: UIResponder.keyboardWillHideNotification, object: nil)
     }
 
     // MARK: 载入
@@ -806,10 +782,6 @@ final class PlayerViewController: UIViewController {
     // MARK: 手势
 
     @objc private func singleTap() {
-        if danmakuBar.isFirstResponder || danmakuBar.alpha > 0.5 {
-            hideDanmakuBar()
-            return
-        }
         if controlsVisible {
             hideControls()
         } else {
@@ -921,7 +893,7 @@ final class PlayerViewController: UIViewController {
 
     private func scheduleHide() {
         hideTimer?.invalidate()
-        guard player.rate > 0, danmakuBar.alpha < 0.5 else { return }
+        guard player.rate > 0 else { return }
         hideTimer = Timer.scheduledTimer(withTimeInterval: 4.5, repeats: false) { [weak self] _ in
             self?.hideControls()
         }
@@ -968,11 +940,6 @@ final class PlayerViewController: UIViewController {
         overlay.playing = danmakuOn
         updateDanmakuButton()
         toast(danmakuOn ? "弹幕已开启" : "弹幕已关闭")
-        if danmakuOn {
-            showDanmakuBar()
-        } else {
-            hideDanmakuBar()
-        }
     }
 
     private func updateDanmakuButton() {
@@ -980,28 +947,6 @@ final class PlayerViewController: UIViewController {
         danmakuShortcut?.alpha = danmakuOn ? 1.0 : 0.45
         danmakuShortcut?.layer.borderColor = (danmakuOn ? UIColor(white: 1, alpha: 0.30)
             : UIColor(white: 1, alpha: 0.12)).cgColor
-    }
-
-    func showDanmakuBar() {
-        danmakuBar.alpha = 1
-        danmakuBar.focus()
-    }
-
-    private func hideDanmakuBar() {
-        danmakuBar.alpha = 0
-    }
-
-    private func sendDanmaku(_ text: String, hex: String) {
-        let t = player.currentTime().seconds
-        let item = DanmakuItem(text: text,
-                               hex: hex,
-                               type: 0,
-                               time: t.isFinite ? max(0, t) : 0,
-                               local: true)
-        DanmakuStore.shared.add(vodId: session.vodId, episode: session.index, item: item)
-        overlay.send(item)
-        toast("弹幕已发送")
-        hideDanmakuBar()
     }
 
     // MARK: 菜单
@@ -1020,9 +965,6 @@ final class PlayerViewController: UIViewController {
 
         sheet.addAction(UIAlertAction(title: danmakuOn ? "关闭弹幕" : "开启弹幕", style: .default) { [weak self] _ in
             self?.toggleDanmaku()
-        })
-        sheet.addAction(UIAlertAction(title: "发一条弹幕", style: .default) { [weak self] _ in
-            self?.showDanmakuBar()
         })
         sheet.addAction(UIAlertAction(title: "弹幕字号：\(Int(overlay.fontSize))", style: .default) { [weak self] _ in
             guard let self = self else { return }
@@ -1083,18 +1025,6 @@ final class PlayerViewController: UIViewController {
         }
     }
 
-    // MARK: 键盘
-
-    @objc private func keyboardWillChange(_ note: Notification) {
-        guard danmakuBar.alpha > 0.5 else { return }
-        guard let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
-        let overlap = max(0, view.bounds.maxY - view.convert(frame, from: nil).minY)
-        bottomConstraint?.constant = -8 - max(0, overlap - view.safeAreaInsets.bottom) - 54
-        UIView.animate(withDuration: 0.24) {
-            self.view.layoutIfNeeded()
-        }
-    }
-
     @objc private func keyboardWillHide() {
         bottomConstraint?.constant = -8
         UIView.animate(withDuration: 0.24) {
@@ -1134,7 +1064,6 @@ extension PlayerViewController: UIGestureRecognizerDelegate {
         let p = touch.location(in: view)
         if topBar.frame.contains(p) { return false }
         if bottomBar.frame.contains(p) { return false }
-        if danmakuBar.alpha > 0.5 && danmakuBar.frame.contains(p) { return false }
         return true
     }
 }
