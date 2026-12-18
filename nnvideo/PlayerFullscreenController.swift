@@ -99,6 +99,8 @@ final class PlayerFullscreenController: UIViewController {
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
     private let debugLabel = UILabel()
+    private var lastReport = ""
+    private var debugTimer: Timer?
     private var playerCons: [NSLayoutConstraint] = []
     /// 转场结束后才允许显示关闭按钮
     private var controlsReady = false
@@ -166,7 +168,11 @@ final class PlayerFullscreenController: UIViewController {
         debugLabel.translatesAutoresizingMaskIntoConstraints = false
         stage.addSubview(debugLabel)
         AppOrientation.reporter = { [weak self] text in
-            self?.debugLabel.text = text
+            self?.lastReport = text
+            self?.refreshDebug()
+        }
+        debugTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            self?.refreshDebug()
         }
 
         hint.text = "点左上角返回退出全屏"
@@ -189,6 +195,18 @@ final class PlayerFullscreenController: UIViewController {
             debugLabel.bottomAnchor.constraint(equalTo: stage.bottomAnchor, constant: -14),
             debugLabel.trailingAnchor.constraint(lessThanOrEqualTo: stage.trailingAnchor, constant: -16)
         ])
+    }
+
+    private func refreshDebug() {
+        var text = "界面 \(Int(view.bounds.width))x\(Int(view.bounds.height))"
+        if let o = view.window?.windowScene?.effectiveGeometry.interfaceOrientation {
+            text += " · 场景\(o.isPortrait ? "竖" : "横")"
+        } else {
+            text += " · 无场景"
+        }
+        if manualLandscape { text += " · 手动" }
+        if !lastReport.isEmpty { text += "\n" + lastReport }
+        debugLabel.text = text
     }
 
     // MARK: 放大进入
@@ -252,11 +270,16 @@ final class PlayerFullscreenController: UIViewController {
         }
     }
 
+    /// 只看真实布局，别信场景上报的方向（两者会不一致，导致重复旋转）
     private func isStillPortrait() -> Bool {
-        if let o = view.window?.windowScene?.effectiveGeometry.interfaceOrientation {
-            return o.isPortrait
-        }
-        return view.bounds.height > view.bounds.width
+        return view.bounds.height >= view.bounds.width
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard !manualLandscape else { return }
+        stage.transform = .identity
+        if stage.frame != view.bounds { stage.frame = view.bounds }
     }
 
     // MARK: 兜底：整屏旋转 90°
