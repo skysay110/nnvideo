@@ -1,14 +1,24 @@
 import UIKit
 
-/// 分类页：顶部一级分类 + 该分类下的二级筛选（类型/地区/年份/语言）+ 海报列表
+/// 首页：一级分类 + 二级筛选（类型/地区/年份/语言）+ 海报墙
 final class MainViewController: UIViewController {
 
+    // 顶部
+    private let headerGrad = GradientView(colors: [Theme.bgTop, Theme.bg])
     private let brandLabel = UILabel()
     private let hintLabel = UILabel()
-    private let catBar = ChipBar()
+    private let refreshButton = UIButton(type: .system)
+    private let catBar = ChipBar(style: .strong)
+
+    // 筛选
+    private let filterBox = UIView()
     private let filterStack = UIStackView()
+
+    // 列表
     private var collectionView: UICollectionView!
     private let flow = UICollectionViewFlowLayout()
+    private let emptyLabel = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .medium)
 
     private var categories: [Category] = []
     private var typeIndex = 0
@@ -26,43 +36,63 @@ final class MainViewController: UIViewController {
         loadTypes()
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
 
     // MARK: - 界面
 
     private func buildUI() {
-        brandLabel.text = "牛牛视频"
-        brandLabel.font = Theme.font(19, .bold)
-        brandLabel.textColor = Theme.txt
+        headerGrad.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerGrad)
+
+        let brand = NSMutableAttributedString(
+            string: "牛牛",
+            attributes: [.font: Theme.font(23, .heavy), .foregroundColor: Theme.txt])
+        brand.append(NSAttributedString(
+            string: "视频",
+            attributes: [.font: Theme.font(23, .heavy), .foregroundColor: Theme.accent]))
+        brandLabel.attributedText = brand
         brandLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(brandLabel)
 
-        hintLabel.text = "加载中…"
-        hintLabel.font = Theme.font(11)
-        hintLabel.textColor = Theme.dim
-        hintLabel.textAlignment = .right
+        hintLabel.text = "正在加载…"
+        hintLabel.font = Theme.font(10.5)
+        hintLabel.textColor = Theme.faint
         hintLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hintLabel)
+
+        refreshButton.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
+        refreshButton.tintColor = Theme.dim
+        refreshButton.backgroundColor = UIColor(white: 1, alpha: 0.06)
+        refreshButton.layer.cornerRadius = 15
+        refreshButton.layer.borderWidth = 0.5
+        refreshButton.layer.borderColor = Theme.line.cgColor
+        refreshButton.addTarget(self, action: #selector(onRefreshTap), for: .touchUpInside)
+        refreshButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(refreshButton)
 
         catBar.onSelect = { [weak self] idx in
             self?.selectType(idx)
         }
         view.addSubview(catBar)
 
-        filterStack.axis = .vertical
-        filterStack.spacing = 0
-        filterStack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(filterStack)
+        filterBox.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(filterBox)
 
-        flow.minimumInteritemSpacing = 10
-        flow.minimumLineSpacing = 12
-        flow.sectionInset = UIEdgeInsets(top: 8, left: 12, bottom: 24, right: 12)
+        filterStack.axis = .vertical
+        filterStack.spacing = 2
+        filterStack.translatesAutoresizingMaskIntoConstraints = false
+        filterBox.addSubview(filterStack)
+
+        flow.minimumInteritemSpacing = 12
+        flow.minimumLineSpacing = 16
+        flow.sectionInset = UIEdgeInsets(top: 10, left: 14, bottom: 40, right: 14)
 
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: flow)
         collectionView.backgroundColor = .clear
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
+        collectionView.showsVerticalScrollIndicator = false
         collectionView.register(GridCell.self, forCellWithReuseIdentifier: GridCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
@@ -72,37 +102,77 @@ final class MainViewController: UIViewController {
         rc.addTarget(self, action: #selector(onRefresh), for: .valueChanged)
         collectionView.refreshControl = rc
 
+        emptyLabel.font = Theme.font(12.5)
+        emptyLabel.textColor = Theme.faint
+        emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
+        emptyLabel.isHidden = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyLabel)
+
+        spinner.color = Theme.dim
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(spinner)
+
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            brandLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 14),
-            brandLabel.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
+            headerGrad.topAnchor.constraint(equalTo: view.topAnchor),
+            headerGrad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerGrad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerGrad.heightAnchor.constraint(equalTo: g.topAnchor, constant: 120),
 
-            hintLabel.centerYAnchor.constraint(equalTo: brandLabel.centerYAnchor),
-            hintLabel.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -14),
-            hintLabel.leadingAnchor.constraint(greaterThanOrEqualTo: brandLabel.trailingAnchor, constant: 8),
+            brandLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            brandLabel.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+
+            hintLabel.leadingAnchor.constraint(equalTo: brandLabel.leadingAnchor),
+            hintLabel.topAnchor.constraint(equalTo: brandLabel.bottomAnchor, constant: 1),
+
+            refreshButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            refreshButton.centerYAnchor.constraint(equalTo: brandLabel.centerYAnchor),
+            refreshButton.widthAnchor.constraint(equalToConstant: 30),
+            refreshButton.heightAnchor.constraint(equalToConstant: 30),
 
             catBar.leadingAnchor.constraint(equalTo: g.leadingAnchor),
             catBar.trailingAnchor.constraint(equalTo: g.trailingAnchor),
-            catBar.topAnchor.constraint(equalTo: brandLabel.bottomAnchor, constant: 6),
+            catBar.topAnchor.constraint(equalTo: hintLabel.bottomAnchor, constant: 8),
 
-            filterStack.leadingAnchor.constraint(equalTo: g.leadingAnchor),
-            filterStack.trailingAnchor.constraint(equalTo: g.trailingAnchor),
-            filterStack.topAnchor.constraint(equalTo: catBar.bottomAnchor),
+            filterBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            filterBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            filterBox.topAnchor.constraint(equalTo: catBar.bottomAnchor, constant: 2),
+
+            filterStack.leadingAnchor.constraint(equalTo: filterBox.leadingAnchor),
+            filterStack.trailingAnchor.constraint(equalTo: filterBox.trailingAnchor),
+            filterStack.topAnchor.constraint(equalTo: filterBox.topAnchor),
+            filterStack.bottomAnchor.constraint(equalTo: filterBox.bottomAnchor),
 
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.topAnchor.constraint(equalTo: filterStack.bottomAnchor, constant: 2),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            collectionView.topAnchor.constraint(equalTo: filterBox.bottomAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyLabel.topAnchor.constraint(equalTo: collectionView.topAnchor, constant: 80),
+            emptyLabel.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -80),
+
+            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: collectionView.centerYAnchor)
         ])
     }
 
     // MARK: - 分类
 
     private func loadTypes() {
+        if items.isEmpty { spinner.startAnimating() }
+        hintLabel.text = "正在加载…"
+
         API.shared.get("/types") { [weak self] obj in
             guard let self = self else { return }
+            self.spinner.stopAnimating()
             guard let arr = obj?["data"] as? [[String: Any]], !arr.isEmpty else {
-                self.hintLabel.text = "网络异常"
+                self.hintLabel.text = "网络异常，点右上角刷新"
+                self.emptyLabel.text = "网络异常\n请检查网络后点击右上角刷新"
+                self.emptyLabel.isHidden = false
                 return
             }
             self.categories = arr.map { t in
@@ -113,7 +183,7 @@ final class MainViewController: UIViewController {
                 return Category(id: API.text(t["type_id"]), name: API.text(t["type_name"]), ext: ext)
             }
             self.catBar.setItems(self.categories.map { $0.name }, selected: 0)
-            self.hintLabel.text = ""
+            self.hintLabel.text = "共 \(self.categories.count) 个频道"
 
             var start = 0
             for (i, c) in self.categories.enumerated() where c.name.contains("吃瓜") {
@@ -156,12 +226,12 @@ final class MainViewController: UIViewController {
 
         let lab = UILabel()
         lab.text = title
-        lab.font = Theme.font(12)
-        lab.textColor = Theme.dim
+        lab.font = Theme.font(11.5)
+        lab.textColor = Theme.faint
         lab.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(lab)
 
-        let bar = ChipBar()
+        let bar = ChipBar(style: .soft)
         box.addSubview(bar)
         bar.setItems(["全部"] + values, selected: 0)
         bar.onSelect = { [weak self] idx in
@@ -171,9 +241,9 @@ final class MainViewController: UIViewController {
         }
 
         NSLayoutConstraint.activate([
-            lab.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+            lab.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16),
             lab.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            lab.widthAnchor.constraint(equalToConstant: 30),
+            lab.widthAnchor.constraint(equalToConstant: 28),
 
             bar.leadingAnchor.constraint(equalTo: lab.trailingAnchor, constant: 2),
             bar.trailingAnchor.constraint(equalTo: box.trailingAnchor),
@@ -200,12 +270,22 @@ final class MainViewController: UIViewController {
         hasMore = true
         page = 1
         items.removeAll()
+        emptyLabel.isHidden = true
         collectionView.reloadData()
+        spinner.startAnimating()
         loadPage()
     }
 
     @objc private func onRefresh() {
         resetAndLoad()
+    }
+
+    @objc private func onRefreshTap() {
+        if categories.isEmpty {
+            loadTypes()
+        } else {
+            resetAndLoad()
+        }
     }
 
     private func loadPage() {
@@ -214,16 +294,19 @@ final class MainViewController: UIViewController {
         token += 1
         let my = token
         let current = page
-        hintLabel.text = ""
 
         API.shared.get(listPath(page: current)) { [weak self] obj in
             guard let self = self else { return }
             guard my == self.token else { return }
             self.loading = false
+            self.spinner.stopAnimating()
             self.collectionView.refreshControl?.endRefreshing()
 
             guard let obj = obj, let arr = obj["data"] as? [[String: Any]] else {
-                self.hintLabel.text = "加载失败"
+                if self.items.isEmpty {
+                    self.emptyLabel.text = "加载失败\n下拉或点击右上角重试"
+                    self.emptyLabel.isHidden = false
+                }
                 return
             }
             let list = arr.map { v in
@@ -240,6 +323,13 @@ final class MainViewController: UIViewController {
             }
             self.hasMore = list.count >= 12
             self.page = current + 1
+
+            if self.items.isEmpty {
+                self.emptyLabel.text = "这里暂时没有内容"
+                self.emptyLabel.isHidden = false
+            } else {
+                self.emptyLabel.isHidden = true
+            }
             self.collectionView.reloadData()
         }
     }
@@ -261,13 +351,13 @@ extension MainViewController: UICollectionViewDataSource, UICollectionViewDelega
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let w = view.bounds.width
-        let itemW = floor((w - 24 - 20) / 3)
-        return CGSize(width: itemW, height: itemW * 1.5 + 42)
+        let itemW = floor((w - 28 - 24) / 3)
+        return CGSize(width: itemW, height: itemW * 1.5 + 44)
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < items.count else { return }
-        let vc = DetailViewController(vodId: items[indexPath.item].id)
+        let vc = DetailViewController(vodId: items[indexPath.item].id, fallbackName: items[indexPath.item].name, fallbackPic: items[indexPath.item].pic)
         navigationController?.pushViewController(vc, animated: true)
     }
 
@@ -275,7 +365,7 @@ extension MainViewController: UICollectionViewDataSource, UICollectionViewDelega
         guard scrollView === collectionView else { return }
         guard scrollView.contentSize.height > 0 else { return }
         let edge = scrollView.contentOffset.y + scrollView.bounds.height
-        if edge > scrollView.contentSize.height - 600 {
+        if edge > scrollView.contentSize.height - 700 {
             loadPage()
         }
     }
