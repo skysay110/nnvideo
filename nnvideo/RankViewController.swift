@@ -65,7 +65,7 @@ final class RankViewController: UIViewController {
         }
 
         note.text = "根据当前热度整理 不定时更新"
-        note.font = Theme.font(15, .semibold)
+        note.font = Theme.font(13.5, .semibold)
         note.textColor = .white
         note.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(note)
@@ -93,11 +93,11 @@ final class RankViewController: UIViewController {
         table.backgroundColor = .clear
         table.separatorStyle = .none
         table.showsVerticalScrollIndicator = false
-        table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 110, right: 0)
+        table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 128, right: 0)
         table.dataSource = self
         table.delegate = self
-        table.rowHeight = UITableView.automaticDimension
-        table.estimatedRowHeight = 210
+        table.rowHeight = RankCardCell.rowHeight(landscape: false)
+        table.estimatedRowHeight = 196
         table.register(RankCardCell.self, forCellReuseIdentifier: RankCardCell.reuseID)
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
@@ -163,6 +163,7 @@ final class RankViewController: UIViewController {
         guard want != landscape else { return }
         landscape = want
         paintMode()
+        table.rowHeight = RankCardCell.rowHeight(landscape: want)
         table.reloadData()
     }
 
@@ -228,6 +229,10 @@ extension RankViewController: UITableViewDataSource, UITableViewDelegate {
         return cell
     }
 
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        return RankCardCell.rowHeight(landscape: landscape)
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let item = items[indexPath.row]
@@ -243,10 +248,11 @@ extension RankViewController: UITableViewDataSource, UITableViewDelegate {
     }
 }
 
-/// 榜单卡片：排名角标 + 海报 + 标题 + 标签 + 简介 + 主演
+/// 榜单卡片：排名角标 + 海报 + 标题 + 标签 + 简介 + 主演（固定高度，避免自适应错乱）
 final class RankCardCell: UITableViewCell {
 
     static let reuseID = "RankCardCell"
+    static func rowHeight(landscape: Bool) -> CGFloat { landscape ? 150 : 196 }
 
     private let card = UIView()
     private let thumb = UIImageView()
@@ -267,10 +273,13 @@ final class RankCardCell: UITableViewCell {
         backgroundColor = .clear
         selectionStyle = .none
         contentView.backgroundColor = .clear
+        contentView.clipsToBounds = true
 
         card.backgroundColor = UIColor(white: 1, alpha: 0.055)
         card.layer.cornerRadius = 16
         card.layer.cornerCurve = .continuous
+        card.layer.borderWidth = 1
+        card.layer.borderColor = UIColor(white: 1, alpha: 0.05).cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
 
@@ -289,21 +298,21 @@ final class RankCardCell: UITableViewCell {
         fade.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(fade)
 
-        remark.font = Theme.font(11, .medium)
+        remark.font = Theme.font(10.5, .medium)
         remark.textColor = .white
         remark.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(remark)
 
-        rankBox.font = Theme.numFont(13, .heavy)
+        rankBox.font = Theme.numFont(12.5, .heavy)
         rankBox.textColor = .black
         rankBox.textAlignment = .center
-        rankBox.layer.cornerRadius = 9
+        rankBox.layer.cornerRadius = 8
         rankBox.layer.cornerCurve = .continuous
         rankBox.clipsToBounds = true
         rankBox.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(rankBox)
 
-        nameLabel.font = Theme.font(17, .bold)
+        nameLabel.font = Theme.font(16.5, .bold)
         nameLabel.textColor = .white
         nameLabel.numberOfLines = 2
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -324,11 +333,12 @@ final class RankCardCell: UITableViewCell {
         desc.font = Theme.font(11.5)
         desc.textColor = UIColor(white: 1, alpha: 0.55)
         desc.numberOfLines = 3
+        desc.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         desc.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(desc)
 
         actors.font = Theme.font(11)
-        actors.textColor = UIColor(white: 1, alpha: 0.45)
+        actors.textColor = UIColor(white: 1, alpha: 0.42)
         actors.numberOfLines = 1
         actors.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(actors)
@@ -349,38 +359,39 @@ final class RankCardCell: UITableViewCell {
             fade.leadingAnchor.constraint(equalTo: thumb.leadingAnchor),
             fade.trailingAnchor.constraint(equalTo: thumb.trailingAnchor),
             fade.bottomAnchor.constraint(equalTo: thumb.bottomAnchor),
-            fade.heightAnchor.constraint(equalToConstant: 48),
+            fade.heightAnchor.constraint(equalToConstant: 46),
 
             remark.leadingAnchor.constraint(equalTo: thumb.leadingAnchor, constant: 7),
-            remark.bottomAnchor.constraint(equalTo: thumb.bottomAnchor, constant: -6),
+            remark.trailingAnchor.constraint(lessThanOrEqualTo: thumb.trailingAnchor, constant: -5),
+            remark.bottomAnchor.constraint(equalTo: thumb.bottomAnchor, constant: -5),
 
             rankBox.leadingAnchor.constraint(equalTo: thumb.leadingAnchor),
             rankBox.topAnchor.constraint(equalTo: thumb.topAnchor),
-            rankBox.widthAnchor.constraint(equalToConstant: 30),
-            rankBox.heightAnchor.constraint(equalToConstant: 26),
+            rankBox.widthAnchor.constraint(equalToConstant: 28),
+            rankBox.heightAnchor.constraint(equalToConstant: 24),
 
             nameLabel.leadingAnchor.constraint(equalTo: thumb.trailingAnchor, constant: 12),
             nameLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             nameLabel.trailingAnchor.constraint(equalTo: flame.leadingAnchor, constant: -8),
 
             flame.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            flame.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-            flame.widthAnchor.constraint(equalToConstant: 18),
-            flame.heightAnchor.constraint(equalToConstant: 18),
+            flame.centerYAnchor.constraint(equalTo: nameLabel.firstBaselineAnchor, constant: -6),
+            flame.widthAnchor.constraint(equalToConstant: 17),
+            flame.heightAnchor.constraint(equalToConstant: 17),
 
             tagRow.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             tagRow.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 7),
             tagRow.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -12),
-            tagRow.heightAnchor.constraint(equalToConstant: 22),
+            tagRow.heightAnchor.constraint(equalToConstant: 20),
 
             desc.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            desc.topAnchor.constraint(equalTo: tagRow.bottomAnchor, constant: 7),
+            desc.topAnchor.constraint(equalTo: tagRow.bottomAnchor, constant: 6),
             desc.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
 
             actors.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            actors.topAnchor.constraint(equalTo: desc.bottomAnchor, constant: 8),
+            actors.topAnchor.constraint(equalTo: desc.bottomAnchor, constant: 6),
             actors.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            actors.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -12)
+            actors.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -10)
         ])
     }
 
@@ -397,25 +408,28 @@ final class RankCardCell: UITableViewCell {
             rankBox.backgroundColor = Theme.gold
             rankBox.textColor = .black
         } else {
-            rankBox.backgroundColor = UIColor(white: 1, alpha: 0.16)
+            rankBox.backgroundColor = UIColor(white: 1, alpha: 0.18)
             rankBox.textColor = .white
         }
 
         // 竖图 / 横图 两种海报比例
         if landscape {
-            thumbWidth?.constant = 168
-            thumbHeight?.constant = 96
+            thumbWidth?.constant = 148
+            thumbHeight?.constant = 84
             thumb.layer.cornerRadius = 8
             fade.layer.cornerRadius = 8
+            desc.numberOfLines = 2
         } else {
             thumbWidth?.constant = 100
             thumbHeight?.constant = 150
             thumb.layer.cornerRadius = 10
             fade.layer.cornerRadius = 10
+            desc.numberOfLines = 3
         }
 
         nameLabel.text = item.name
         remark.text = item.remarks
+        remark.isHidden = item.remarks.isEmpty
         desc.text = item.blurb
         actors.text = item.actor.isEmpty ? "" : "主演：\(item.actor)"
 
@@ -430,17 +444,19 @@ final class RankCardCell: UITableViewCell {
             let t = kind.trimmingCharacters(in: .whitespaces)
             if !t.isEmpty { tags.append((t, false)) }
         }
-        for (text, hot) in tags.prefix(5) {
+        for (text, hot) in tags.prefix(4) {
             let chip = UILabel()
             chip.text = "  \(text)  "
-            chip.font = Theme.font(11, .medium)
+            chip.font = Theme.font(10.5, .medium)
             chip.textColor = hot ? .black : UIColor(white: 1, alpha: 0.78)
-            chip.backgroundColor = hot ? Theme.green : UIColor(white: 1, alpha: 0.10)
-            chip.layer.cornerRadius = 6
+            chip.backgroundColor = hot ? Theme.green : UIColor(white: 1, alpha: 0.12)
+            chip.layer.cornerRadius = 5
             chip.layer.cornerCurve = .continuous
             chip.clipsToBounds = true
             chip.translatesAutoresizingMaskIntoConstraints = false
-            chip.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            chip.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            chip.setContentHuggingPriority(.required, for: .horizontal)
+            chip.setContentCompressionResistancePriority(.required, for: .horizontal)
             tagRow.addArrangedSubview(chip)
         }
 
