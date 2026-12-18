@@ -134,10 +134,7 @@ final class RecommendGrid: UIView {
         collection.translatesAutoresizingMaskIntoConstraints = false
         addSubview(collection)
 
-        let w = UIScreen.main.bounds.width
-        let itemW = floor((w - 28 - 20) / 3)
-        let rowH = floor(itemW * 1.5) + 46
-        heightC = collection.heightAnchor.constraint(equalToConstant: rowH * 2 + 14)
+        heightC = collection.heightAnchor.constraint(equalToConstant: 200)
 
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor, constant: 10),
@@ -176,9 +173,33 @@ final class RecommendGrid: UIView {
             }
             self.items = Array(list)
             self.collection.reloadData()
-            let iw = floor((UIScreen.main.bounds.width - 28 - 20) / 3)
-            let rh = floor(iw * 1.5) + 46
-            self.heightC?.constant = self.items.count > 3 ? (rh * 2 + 14) : (rh + 14)
+            self.collection.layoutIfNeeded()
+            self.updateHeight()
+        }
+    }
+
+    /// 按当前实际宽度算两行/一行的高度（旋转、分屏、字号变化后会自动重算）
+    private func updateHeight() {
+        let w = collection.bounds.width > 1 ? collection.bounds.width : bounds.width
+        guard w > 1 else { return }
+        let iw = floor((w - 28 - 20) / 3)
+        let rh = floor(iw * 1.5) + 46
+        let rows: CGFloat = items.count > 3 ? 2 : 1
+        let target = rh * rows + 14
+        if let c = heightC, abs(c.constant - target) > 0.5 { c.constant = target }
+    }
+
+    private var lastLayoutWidth: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width
+        guard w > 1 else { return }
+        if abs(w - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = w
+            collection.collectionViewLayout.invalidateLayout()
+            collection.layoutIfNeeded()
+            updateHeight()
         }
     }
 

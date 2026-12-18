@@ -242,8 +242,7 @@ final class CategoryPageView: UIView, HomePageView {
             lab.textColor = on ? Theme.green : UIColor(white: 1, alpha: 0.82)
             lab.onTap = { [weak self] in
                 guard let self = self else { return }
-                let cur = self.picked[key] ?? ""
-                self.picked[key] = (cur == actual) ? "" : actual
+                self.picked[key] = actual
                 self.rebuildFilters()
                 self.resetAndLoad(keepOffset: true)
             }
