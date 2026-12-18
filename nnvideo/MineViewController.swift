@@ -382,7 +382,7 @@ final class MineViewController: UIViewController {
             return
         }
         let alert = UIAlertController(title: name, message: "这个功能还在做，很快上线", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "好", style: .default, completion: nil))
+        alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true, completion: nil)
     }
 }
