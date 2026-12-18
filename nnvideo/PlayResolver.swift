@@ -1,0 +1,165 @@
+import Foundation
+
+/// 播放地址解析：吃瓜线路 → 该源自己的解析接口 → 备用（牛牛资源）
+final class PlayResolver {
+    static let shared = PlayResolver()
+
+    private var config: [String: Any]?
+    private var loadingConfig = false
+    private var waiting: [([String: Any]?) -> Void] = []
+
+    func resolve(playerId: String, epUrl: String, completion: @escaping (URL?, String) -> Void) {
+        let raw = epUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if PlayResolver.isDirect(raw), let u = URL(string: raw) {
+            completion(u, "直接地址")
+            return
+        }
+
+        loadConfig { [weak self] cfg in
+            guard let self = self else { return }
+            var plan: [(String, String, String)] = []   // 名称 / 地址 / UA
+
+            if raw.hasSuffix("_51cg") {
+                let base = ((cfg?["src4"] as? [String: Any])?["yUrl"] as? String) ?? "http://116.211.150.40:5231/cg/jx.php?id="
+                plan.append(("吃瓜线路", base + raw, ""))
+            }
+
+            if let p = self.parser(cfg, playerId), let tpl = p["url"] as? String, !tpl.isEmpty {
+                if API.text(p["enable"]) != "0" {
+                    let target = tpl.contains("%s") ? tpl.replacingOccurrences(of: "%s", with: raw) : tpl + raw
+                    let name = API.text(p["player_name"])
+                    plan.append((name.isEmpty ? playerId : name, target, PlayResolver.userAgent(of: p)))
+                }
+            }
+
+            if let digits = PlayResolver.leadingDigits(raw) {
+                let t = self.parser(cfg, "thzy")
+                var tpl = "http://91.110.167.179:856/jx/thz.php?id=%s"
+                if let v = t?["url"] as? String, !v.isEmpty { tpl = v }
+                let ua = t.map { PlayResolver.userAgent(of: $0) } ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+                plan.append(("备用·牛牛资源", tpl.replacingOccurrences(of: "%s", with: digits), ua))
+            }
+
+            if plan.isEmpty {
+                completion(nil, "无可用线路")
+                return
+            }
+            self.attempt(plan: plan, index: 0, errors: [], completion: completion)
+        }
+    }
+
+    // MARK: - 依次尝试
+
+    private func attempt(plan: [(String, String, String)],
+                         index: Int,
+                         errors: [String],
+                         completion: @escaping (URL?, String) -> Void) {
+        if index >= plan.count {
+            completion(nil, errors.joined(separator: "；"))
+            return
+        }
+        let item = plan[index]
+        API.shared.getText(item.1, userAgent: item.2, timeout: 8) { [weak self] text in
+            guard let self = self else { return }
+            if let text = text, let found = PlayResolver.extractURL(text), let u = URL(string: found) {
+                completion(u, item.0)
+                return
+            }
+            var errs = errors
+            errs.append(item.0 + " 无响应")
+            self.attempt(plan: plan, index: index + 1, errors: errs, completion: completion)
+        }
+    }
+
+    // MARK: - 配置
+
+    private func loadConfig(_ done: @escaping ([String: Any]?) -> Void) {
+        if let c = config {
+            done(c)
+            return
+        }
+        waiting.append(done)
+        if loadingConfig { return }
+        loadingConfig = true
+        API.shared.get("/config") { [weak self] obj in
+            guard let self = self else { return }
+            self.loadingConfig = false
+            self.config = obj?["data"] as? [String: Any] ?? [:]
+            let callbacks = self.waiting
+            self.waiting.removeAll()
+            for cb in callbacks { cb(self.config) }
+        }
+    }
+
+    private func parser(_ cfg: [String: Any]?, _ playerId: String) -> [String: Any]? {
+        let list = cfg?["parser"] as? [[String: Any]] ?? []
+        return list.first { API.text($0["player_id"]) == playerId }
+    }
+
+    private static func userAgent(of p: [String: Any]) -> String {
+        let headers = p["headers"] as? [[String: Any]] ?? []
+        for h in headers where API.text(h["key"]).lowercased() == "user-agent" {
+            return API.text(h["value"])
+        }
+        return ""
+    }
+
+    // MARK: - 工具
+
+    static func isDirect(_ s: String) -> Bool {
+        let lower = s.lowercased()
+        guard lower.hasPrefix("http") else { return false }
+        return lower.contains(".m3u8") || lower.contains(".mp4")
+    }
+
+    static func leadingDigits(_ s: String) -> String? {
+        var out = ""
+        for ch in s {
+            if ch.isNumber { out.append(ch) } else { break }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    static func extractURL(_ text: String) -> String? {
+        if let data = text.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) {
+            if let u = deepFind(obj, depth: 0) { return u }
+        }
+        if let u = firstMatch("https?://[^\\s\"'<>\\\\]+\\.(m3u8|mp4)[^\\s\"'<>\\\\]*", text) { return u }
+        return firstMatch("https?://[^\\s\"'<>\\\\]+", text)
+    }
+
+    private static func deepFind(_ any: Any, depth: Int) -> String? {
+        if depth > 6 { return nil }
+        if let s = any as? String {
+            let lower = s.lowercased()
+            if (lower.hasPrefix("http://") || lower.hasPrefix("https://")),
+               lower.contains(".m3u8") || lower.contains(".mp4") {
+                return s
+            }
+            return nil
+        }
+        if let dict = any as? [String: Any] {
+            for key in ["url", "m3u8", "play_url", "src", "data", "result", "video"] {
+                if let v = dict[key], let f = deepFind(v, depth: depth + 1) { return f }
+            }
+            for (_, v) in dict {
+                if let f = deepFind(v, depth: depth + 1) { return f }
+            }
+        }
+        if let arr = any as? [Any] {
+            for v in arr {
+                if let f = deepFind(v, depth: depth + 1) { return f }
+            }
+        }
+        return nil
+    }
+
+    private static func firstMatch(_ pattern: String, _ text: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        guard let m = re.firstMatch(in: text, options: [], range: range) else { return nil }
+        return ns.substring(with: m.range)
+    }
+}

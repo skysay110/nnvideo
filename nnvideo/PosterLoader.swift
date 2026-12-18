@@ -48,7 +48,7 @@ final class PosterLoader {
         lock.unlock()
         if loaded { return }
 
-        let urlStr = Bridge.apiBase + "/images/poster-rules"
+        let urlStr = Log.apiBase + "/images/poster-rules"
         guard let u = URL(string: urlStr) else { return }
         var req = URLRequest(url: u)
         req.timeoutInterval = 10
@@ -57,7 +57,7 @@ final class PosterLoader {
         req.setValue("com.fei.sdf.hdhsj", forHTTPHeaderField: "pkg")
         req.setValue("prince/1.7.0", forHTTPHeaderField: "User-Agent")
         guard let body = sendSync(req, wait: 12) else {
-            Bridge.log("poster rules: network fail")
+            Log.write("poster rules: network fail")
             return
         }
         guard let text = String(data: body, encoding: .utf8),
@@ -65,7 +65,7 @@ final class PosterLoader {
               let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
               let data = obj["data"] as? [String: Any],
               let arr = data["rules"] as? [[String: Any]] else {
-            Bridge.log("poster rules: decrypt/parse fail")
+            Log.write("poster rules: decrypt/parse fail")
             return
         }
         var map: [String: Rule] = [:]
@@ -83,7 +83,7 @@ final class PosterLoader {
         rules = map
         rulesLoaded = true
         lock.unlock()
-        Bridge.log("poster rules loaded: \(map.count)")
+        Log.write("poster rules loaded: \(map.count)")
     }
 
     // MARK: - 下载 + 解密
@@ -114,7 +114,7 @@ final class PosterLoader {
         req.timeoutInterval = 15
         if !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
         guard let raw = sendSync(req, wait: 18), !raw.isEmpty else {
-            Bridge.log("img network fail host=\(url.host ?? "?")")
+            Log.write("img network fail host=\(url.host ?? "?")")
             return nil
         }
 
@@ -122,7 +122,7 @@ final class PosterLoader {
             if let decoded = decode(raw, rule: r) {
                 return decoded
             }
-            Bridge.log("img decode fail mode=\(r.mode) host=\(host)")
+            Log.write("img decode fail mode=\(r.mode) host=\(host)")
             return nil
         }
         return raw

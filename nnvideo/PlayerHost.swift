@@ -17,10 +17,10 @@ final class PlayerHost: NSObject {
                 try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
                 try AVAudioSession.sharedInstance().setActive(true)
             } catch {
-                Bridge.log("audio session err: \(error.localizedDescription)")
+                Log.write("audio session err: \(error.localizedDescription)")
             }
             guard let root = PlayerHost.topViewController() else {
-                Bridge.log("player: no root vc")
+                Log.write("player: no root vc")
                 return
             }
             let item = AVPlayerItem(url: url)
@@ -36,10 +36,10 @@ final class PlayerHost: NSObject {
             self.statusObs = item.observe(\.status, options: [.new, .initial]) { [weak self] it, _ in
                 switch it.status {
                 case .readyToPlay:
-                    Bridge.log("item readyToPlay")
+                    Log.write("item readyToPlay")
                 case .failed:
                     let msg = it.error?.localizedDescription ?? "unknown"
-                    Bridge.log("item failed: \(msg)")
+                    Log.write("item failed: \(msg)")
                     DispatchQueue.main.async { self?.showError(msg) }
                 default:
                     break
@@ -55,7 +55,7 @@ final class PlayerHost: NSObject {
 
             root.present(c, animated: true) {
                 p.play()
-                Bridge.log("native player start")
+                Log.write("native player start")
             }
         }
     }
@@ -63,12 +63,12 @@ final class PlayerHost: NSObject {
     @objc private func itemFailed(_ note: Notification) {
         let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
         let msg = err?.localizedDescription ?? "unknown"
-        Bridge.log("player failed: \(msg)")
+        Log.write("player failed: \(msg)")
         DispatchQueue.main.async { [weak self] in self?.showError(msg) }
     }
 
     @objc private func itemStalled(_ note: Notification) {
-        Bridge.log("player stalled")
+        Log.write("player stalled")
     }
 
     private func showError(_ msg: String) {
