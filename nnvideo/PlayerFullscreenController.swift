@@ -7,7 +7,7 @@ enum AppOrientation {
     static var forced: UIInterfaceOrientationMask?
     private static var token = 0
 
-    static var current: UIInterfaceOrientationMask { forced ?? .allButUpsideDown }
+    static var current: UIInterfaceOrientationMask { forced ?? .portrait }
 
     private static var activeScene: UIWindowScene? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
