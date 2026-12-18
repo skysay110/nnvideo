@@ -39,6 +39,7 @@ final class DetailViewController: UIViewController {
     private var descOpen = false
     private var sourceBar: ChipBar?
     private var sourceButtons: [UIButton] = []
+    private let statusLabel = UILabel()
     private var playButton: PrimaryButton?
     private var continueButton: GlassButton?
     private var detailData: [String: Any]?
@@ -106,6 +107,16 @@ final class DetailViewController: UIViewController {
         replay.translatesAutoresizingMaskIntoConstraints = false
         playerBox.addSubview(replay)
 
+        statusLabel.font = Theme.font(10.5, .medium)
+        statusLabel.textColor = UIColor(white: 1, alpha: 0.75)
+        statusLabel.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        statusLabel.layer.cornerRadius = 4
+        statusLabel.clipsToBounds = true
+        statusLabel.textAlignment = .center
+        statusLabel.text = "  正在加载…  "
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        playerBox.addSubview(statusLabel)
+
         let h = floor(UIScreen.main.bounds.width * 9 / 16)
         let ph = playerBox.heightAnchor.constraint(equalToConstant: h)
         playerHeightC = ph
@@ -125,6 +136,10 @@ final class DetailViewController: UIViewController {
             replay.centerYAnchor.constraint(equalTo: playerBox.centerYAnchor),
             replay.widthAnchor.constraint(equalToConstant: 52),
             replay.heightAnchor.constraint(equalToConstant: 52),
+
+            statusLabel.leadingAnchor.constraint(equalTo: playerBox.leadingAnchor, constant: 10),
+            statusLabel.bottomAnchor.constraint(equalTo: playerBox.bottomAnchor, constant: -10),
+            statusLabel.heightAnchor.constraint(equalToConstant: 18),
 
             scroll.topAnchor.constraint(equalTo: playerBox.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -173,6 +188,11 @@ final class DetailViewController: UIViewController {
                 self?.heroImage.image = img
             }
         }
+    }
+
+    func setStatus(_ text: String) {
+        statusLabel.text = "  \(text)  "
+        statusLabel.isHidden = text.isEmpty
     }
 
     override func viewDidLayoutSubviews() {
@@ -851,10 +871,12 @@ final class DetailViewController: UIViewController {
     private func play(_ index: Int, startAt: Double) {
         guard sourceIndex < sources.count else { return }
         let src = sources[sourceIndex]
-        guard index >= 0, index < src.episodes.count else { return }
+        guard !src.episodes.isEmpty else { return }
+        let index = min(max(0, index), src.episodes.count - 1)
 
         selectedEpisode = index
         episodeCollection?.reloadData()
+        setStatus("正在解析线路…")
 
         let session = PlaySession(vodId: vodId,
                                   vodName: fallbackName,
@@ -880,6 +902,7 @@ final class DetailViewController: UIViewController {
             p.load(session: session, startAt: startAt)
             if p.parent == nil { attachInline(p) }
             showPlayerBox(true)
+            setStatus("正在解析线路…")
             return
         }
 
@@ -915,13 +938,21 @@ final class DetailViewController: UIViewController {
             p.view.bottomAnchor.constraint(equalTo: playerBox.bottomAnchor)
         ]
         NSLayoutConstraint.activate(playerCons)
+        heroImage.isHidden = true
+        playerBox.bringSubviewToFront(p.view)
+        p.view.isHidden = false
         p.didMove(toParent: self)
+        setStatus("播放器已启动")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.setStatus("")
+        }
         p.applyMode()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { p.isTransitioning = false }
     }
 
     private func detachInline(_ p: PlayerViewController) {
         p.isTransitioning = true
+        heroImage.isHidden = false
         // 关键：把贴在播放器容器上的约束一起解掉，否则重新呈现时视图会被拉回左上角
         NSLayoutConstraint.deactivate(playerCons)
         playerCons = []
