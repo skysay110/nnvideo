@@ -83,16 +83,16 @@ final class PlayerFullscreenController: UIViewController {
             self?.updateCloseAlpha(visible)
         }
 
-        closeBtn.setImage(UIImage(systemName: "xmark"), for: .normal)
+        closeBtn.setImage(UIImage(systemName: "chevron.left"), for: .normal)
         closeBtn.tintColor = .white
         closeBtn.backgroundColor = UIColor(white: 0, alpha: 0.45)
-        closeBtn.layer.cornerRadius = 20
+        closeBtn.layer.cornerRadius = 19
         closeBtn.alpha = 0
         closeBtn.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(closeBtn)
 
-        hint.text = "点右上角 ✕ 退出全屏"
+        hint.text = "点左上角返回退出全屏"
         hint.font = Theme.font(10.5)
         hint.textColor = UIColor(white: 1, alpha: 0.45)
         hint.alpha = 0
@@ -101,11 +101,11 @@ final class PlayerFullscreenController: UIViewController {
 
         NSLayoutConstraint.activate([
             closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            closeBtn.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
-            closeBtn.widthAnchor.constraint(equalToConstant: 40),
-            closeBtn.heightAnchor.constraint(equalToConstant: 40),
+            closeBtn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            closeBtn.widthAnchor.constraint(equalToConstant: 38),
+            closeBtn.heightAnchor.constraint(equalToConstant: 38),
 
-            hint.centerXAnchor.constraint(equalTo: closeBtn.centerXAnchor),
+            hint.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4)
         ])
     }
