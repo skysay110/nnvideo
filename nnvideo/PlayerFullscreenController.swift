@@ -65,18 +65,20 @@ private func refreshStack(_ vc: UIViewController) {
     if let presented = vc.presentedViewController { refreshStack(presented) }
 }
 
-/// 全屏播放容器：接管播放器视图、右上角常驻关闭按钮
-/// 进入：先放大到铺满，再请求系统横屏（系统自带转屏动画，就是过渡）
-/// 万一系统拒绝转屏，兜底把画面自己转 90°
+/// 全屏播放容器：接管播放器视图，左上角返回
+/// 进入：先从视频框放大铺满，再请求系统横屏
+/// 若手机开了方向锁定（系统不允许真转屏），自动改用整屏旋转兜底
 final class PlayerFullscreenController: UIViewController {
 
     private let player: PlayerViewController
+    private let stage = UIView()
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
     private var playerCons: [NSLayoutConstraint] = []
     /// 转场结束后才允许显示关闭按钮
     private var controlsReady = false
-
+    /// 系统不给转屏时，用整屏旋转兜底
+    private var manualLandscape = false
 
     var onClose: ((PlayerViewController) -> Void)?
     /// 内嵌视频在窗口里的矩形，放大动画的起点
@@ -102,15 +104,19 @@ final class PlayerFullscreenController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
 
+        stage.frame = view.bounds
+        stage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(stage)
+
         player.mode = .fullscreen
         if player.parent == nil { addChild(player) }
         player.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(player.view)
+        stage.addSubview(player.view)
         playerCons = [
-            player.view.topAnchor.constraint(equalTo: view.topAnchor),
-            player.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            player.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            player.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            player.view.topAnchor.constraint(equalTo: stage.topAnchor),
+            player.view.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            player.view.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            player.view.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
         ]
         NSLayoutConstraint.activate(playerCons)
         player.didMove(toParent: self)
@@ -127,29 +133,29 @@ final class PlayerFullscreenController: UIViewController {
         closeBtn.alpha = 0
         closeBtn.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(closeBtn)
+        stage.addSubview(closeBtn)
 
         hint.text = "点左上角返回退出全屏"
         hint.font = Theme.font(10.5)
         hint.textColor = UIColor(white: 1, alpha: 0.45)
         hint.alpha = 0
         hint.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(hint)
+        stage.addSubview(hint)
 
         NSLayoutConstraint.activate([
-            closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            closeBtn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            closeBtn.topAnchor.constraint(equalTo: stage.topAnchor, constant: 10),
+            closeBtn.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 14),
             closeBtn.widthAnchor.constraint(equalToConstant: 38),
             closeBtn.heightAnchor.constraint(equalToConstant: 38),
 
-            hint.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            hint.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
             hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4)
         ])
     }
 
     // MARK: 放大进入
 
-    /// 从内嵌视频那块矩形放大铺满，同时立刻请求系统横屏
+    /// 从内嵌视频那块矩形放大铺满
     func zoomIn() {
         view.layoutIfNeeded()
         let pv = player.view!
@@ -191,16 +197,60 @@ final class PlayerFullscreenController: UIViewController {
         UIView.animate(withDuration: 0.22) { self.closeBtn.alpha = visible ? 1 : 0 }
     }
 
-    /// 放大结束后锁横屏（系统自带转屏动画），关闭按钮随控制层显隐
     private func enterLandscape() {
         AppOrientation.lock(.landscape)
         controlsReady = true
         updateCloseAlpha(player.controlsVisibleForHost)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+        // 方向锁开着时系统不会真转屏，0.8 秒后自查，没转就整屏旋转兜底
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self = self else { return }
+            if self.isStillPortrait() { self.enterManualLandscape() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             UIView.animate(withDuration: 0.25) { self?.hint.alpha = 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 UIView.animate(withDuration: 0.25) { self?.hint.alpha = 0 }
             }
+        }
+    }
+
+    private func isStillPortrait() -> Bool {
+        if let o = view.window?.windowScene?.effectiveGeometry.interfaceOrientation {
+            return o.isPortrait
+        }
+        return view.bounds.height > view.bounds.width
+    }
+
+    // MARK: 兜底：整屏旋转 90°
+
+    private func enterManualLandscape() {
+        guard !manualLandscape else { return }
+        manualLandscape = true
+        let b = view.bounds
+        view.layoutIfNeeded()
+        stage.transform = .identity
+        stage.bounds = CGRect(x: 0, y: 0, width: b.height, height: b.width)
+        stage.center = CGPoint(x: b.midX, y: b.midY)
+        stage.transform = CGAffineTransform(rotationAngle: .pi / 2)
+        stage.layoutIfNeeded()
+        player.view.setNeedsLayout()
+        player.view.layoutIfNeeded()
+        Log.write("manual landscape on")
+    }
+
+    private func exitManualLandscape(animated: Bool, done: (() -> Void)? = nil) {
+        guard manualLandscape else { done?(); return }
+        manualLandscape = false
+        let reset = {
+            self.stage.transform = .identity
+            self.stage.frame = self.view.bounds
+            self.stage.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, animations: reset) { _ in done?() }
+        } else {
+            reset()
+            done?()
         }
     }
 
@@ -223,15 +273,26 @@ final class PlayerFullscreenController: UIViewController {
             self.hint.alpha = 0
         }
 
-        UIView.animate(withDuration: 0.3, delay: 0,
-                       usingSpringWithDamping: 0.96, initialSpringVelocity: 0.2,
-                       options: [.curveEaseInOut]) {
-            self.view.backgroundColor = UIColor.black.withAlphaComponent(0)
-            pv.frame = target
-            pv.layer.cornerRadius = 10
-        } completion: { _ in
-            pv.transform = .identity
-            done()
+        let shrink = {
+            UIView.animate(withDuration: 0.3, delay: 0,
+                           usingSpringWithDamping: 0.96, initialSpringVelocity: 0.2,
+                           options: [.curveEaseInOut]) {
+                self.view.backgroundColor = UIColor.black.withAlphaComponent(0)
+                pv.frame = target
+                pv.layer.cornerRadius = 10
+            } completion: { _ in
+                pv.transform = .identity
+                done()
+            }
+        }
+
+        if manualLandscape {
+            exitManualLandscape(animated: true) {
+                pv.frame = self.view.bounds
+                shrink()
+            }
+        } else {
+            shrink()
         }
     }
 
