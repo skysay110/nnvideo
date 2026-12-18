@@ -37,6 +37,21 @@ final class RankViewController: UIViewController {
     private var token = 0
     private var started = false
 
+    /// 每个榜各自记住已加载的内容和滚动位置，切回来直接还原，不再重新请求
+    private struct TabState {
+        var items: [RankItem] = []
+        var page = 1
+        var hasMore = true
+        var loaded = false
+        var offset: CGFloat = 0
+    }
+    private var states: [String: TabState] = [:]
+
+    private var currentKey: String {
+        guard !plan.isEmpty else { return "1" }
+        return plan[min(typeIndex, plan.count - 1)].1
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
@@ -60,9 +75,12 @@ final class RankViewController: UIViewController {
         view.addSubview(catBar)
         catBar.setItems(plan.map { $0.0 }, selected: 0)
         catBar.onSelect = { [weak self] idx in
-            guard let self = self, idx != self.typeIndex || !self.started else { return }
-            self.typeIndex = idx
-            self.reload()
+            guard let self = self, idx >= 0, idx < self.plan.count else { return }
+            if idx != self.typeIndex {
+                self.saveTab(self.currentKey)
+                self.typeIndex = idx
+            }
+            self.showTab()
         }
 
         note.text = "根据当前热度整理 不定时更新"
@@ -148,7 +166,7 @@ final class RankViewController: UIViewController {
             spinner.topAnchor.constraint(equalTo: table.topAnchor, constant: 40)
         ])
 
-        reload()
+        showTab()
     }
 
     private func paintMode() {
@@ -181,19 +199,44 @@ final class RankViewController: UIViewController {
             }
             guard list.count > 1 else { return }
             self.plan = list
+            self.states.removeAll()
             self.typeIndex = min(self.typeIndex, list.count - 1)
             self.catBar.setItems(list.map { $0.0 }, selected: self.typeIndex)
-            self.reload()
+            self.showTab()
         }
     }
 
-    private func reload() {
+    /// 记下当前榜的内容和位置
+    private func saveTab(_ key: String) {
+        states[key] = TabState(items: items, page: page, hasMore: hasMore,
+                               loaded: started, offset: table.contentOffset.y)
+    }
+
+    /// 切到当前 tab：有缓存就还原，没有才请求
+    private func showTab() {
+        let key = currentKey
+        if let st = states[key], st.loaded {
+            token += 1
+            loading = false
+            items = st.items
+            page = st.page
+            hasMore = st.hasMore
+            started = true
+            spinner.stopAnimating()
+            table.reloadData()
+            table.layoutIfNeeded()
+            let minY = -table.adjustedContentInset.top
+            let maxY = max(minY, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+            table.setContentOffset(CGPoint(x: 0, y: min(max(st.offset, minY), maxY)), animated: false)
+            return
+        }
         token += 1
         page = 1
         loading = false
         hasMore = true
         items.removeAll()
         table.reloadData()
+        table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
         loadPage()
     }
 
@@ -238,6 +281,8 @@ final class RankViewController: UIViewController {
             self.hasMore = list.count >= 15
             self.started = true
             self.table.reloadData()
+            // 请求回来立刻写进缓存，切走再切回来直接还原，不再重新拉
+            self.saveTab(tid)
         }
     }
 }
