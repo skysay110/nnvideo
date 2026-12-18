@@ -129,6 +129,12 @@ final class CategoryPageView: UIView {
         ])
     }
 
+    /// 再点一次当前 Tab：回到列表顶部
+    func scrollToTop() {
+        let top = -collectionView.adjustedContentInset.top
+        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
+    }
+
     // MARK: - 筛选
 
     private func rebuildFilters() {

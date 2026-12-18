@@ -24,9 +24,20 @@ final class RankViewController: UIViewController {
         view.backgroundColor = Theme.bg
         buildUI()
         loadTypes()
+        NotificationCenter.default.addObserver(self, selector: #selector(onScrollTop),
+                                               name: .nnScrollToTop, object: nil)
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
+
+    @objc private func onScrollTop() {
+        let top = -collectionView.adjustedContentInset.top
+        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
+    }
+
+    @objc private func onPullRefresh() {
+        fetch()
+    }
 
     private func buildUI() {
         aurora.translatesAutoresizingMaskIntoConstraints = false
@@ -74,6 +85,11 @@ final class RankViewController: UIViewController {
         collectionView.register(GridCell.self, forCellWithReuseIdentifier: GridCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
+
+        let rc = UIRefreshControl()
+        rc.tintColor = UIColor(white: 1, alpha: 0.5)
+        rc.addTarget(self, action: #selector(onPullRefresh), for: .valueChanged)
+        collectionView.refreshControl = rc
 
         emptyLabel.text = "这里还没有上榜内容"
         emptyLabel.font = Theme.font(12.5)
@@ -196,6 +212,7 @@ final class RankViewController: UIViewController {
 
     private func apply(_ list: [VodItem]) {
         spinner.stopAnimating()
+        collectionView.refreshControl?.endRefreshing()
         var out = list
         if mode == 1 {
             out.sort { (Double($0.score) ?? -1) > (Double($1.score) ?? -1) }

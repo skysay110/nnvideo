@@ -23,6 +23,12 @@ final class MainViewController: UIViewController {
         view.backgroundColor = Theme.bg
         buildUI()
         loadTypes()
+        NotificationCenter.default.addObserver(self, selector: #selector(onScrollTop),
+                                               name: .nnScrollToTop, object: nil)
+    }
+
+    @objc private func onScrollTop() {
+        pages[typeIndex]?.scrollToTop()
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }

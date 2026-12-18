@@ -29,6 +29,9 @@ final class RootTabController: UIViewController {
         for (i, vc) in controllers.enumerated() {
             let nav = UINavigationController(rootViewController: vc)
             nav.setNavigationBarHidden(true, animated: false)
+            // 隐藏导航栏后系统默认会关掉边缘返回手势，这里手动打开
+            nav.interactivePopGestureRecognizer?.isEnabled = true
+            nav.interactivePopGestureRecognizer?.delegate = self
             nav.view.backgroundColor = Theme.bg
             addChild(nav)
             view.addSubview(nav.view)
@@ -127,7 +130,7 @@ final class RootTabController: UIViewController {
 
         case .ended:
             capsule.grow(false)
-            commit(preview)
+            commit(preview, fromTap: false)
 
         case .cancelled, .failed:
             capsule.grow(false)
@@ -146,7 +149,7 @@ final class RootTabController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
             self?.capsule.grow(false)
         }
-        commit(idx)
+        commit(idx, fromTap: true)
     }
 
     private func index(at point: CGPoint) -> Int {
@@ -157,12 +160,23 @@ final class RootTabController: UIViewController {
         return max(0, items.count - 1)
     }
 
-    private func commit(_ idx: Int) {
+    private func commit(_ idx: Int, fromTap: Bool) {
         preview = idx
         items.forEach { $0.isSelected = ($0.tag == idx) }
         moveCapsule(to: idx, animated: true)
 
-        guard idx != current, navs.indices.contains(idx) else { return }
+        guard idx != current, navs.indices.contains(idx) else {
+            // 再点一次当前 Tab：有二级页面就回根页，否则列表回到顶部
+            if fromTap, navs.indices.contains(idx) {
+                let nav = navs[idx]
+                if nav.viewControllers.count > 1 {
+                    nav.popToRootViewController(animated: true)
+                } else {
+                    NotificationCenter.default.post(name: .nnScrollToTop, object: nil)
+                }
+            }
+            return
+        }
         let from: UIView = navs[current].view
         let to: UIView = navs[idx].view
         to.isHidden = false
@@ -197,6 +211,23 @@ final class RootTabController: UIViewController {
                        options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.tabGlass.content.layoutIfNeeded()
         }
+    }
+}
+
+/// 边缘滑动返回：只在有二级页面时允许，并允许和页面内的滚动视图同时识别
+extension RootTabController: UIGestureRecognizerDelegate {
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        for nav in navs where nav.interactivePopGestureRecognizer === g {
+            return nav.viewControllers.count > 1
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // 只允许边缘返回手势和系统级手势并行，避免与页面内横滑列表互相拖拽
+        return false
     }
 }
 

@@ -18,6 +18,18 @@ final class HistoryViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
         buildUI()
+        NotificationCenter.default.addObserver(self, selector: #selector(onScrollTop),
+                                               name: .nnScrollToTop, object: nil)
+    }
+
+    @objc private func onScrollTop() {
+        let top = -table.adjustedContentInset.top
+        table.setContentOffset(CGPoint(x: 0, y: top), animated: true)
+    }
+
+    @objc private func onPullRefresh() {
+        reload()
+        table.refreshControl?.endRefreshing()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -58,6 +70,11 @@ final class HistoryViewController: UIViewController {
         table.dataSource = self
         table.delegate = self
         table.register(HistoryCell.self, forCellReuseIdentifier: HistoryCell.reuseID)
+
+        let rc = UIRefreshControl()
+        rc.tintColor = UIColor(white: 1, alpha: 0.5)
+        rc.addTarget(self, action: #selector(onPullRefresh), for: .valueChanged)
+        table.refreshControl = rc
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
 
