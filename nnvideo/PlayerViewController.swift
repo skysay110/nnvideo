@@ -284,6 +284,8 @@ final class PlayerViewController: UIViewController {
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.cancelsTouchesInView = false
+        pan.maximumNumberOfTouches = 1
+        pan.minimumNumberOfTouches = 1
         pan.delegate = self
         view.addGestureRecognizer(pan)
 
@@ -840,7 +842,8 @@ final class PlayerViewController: UIViewController {
                 hideHud()
             }
             // 只有横向滑动有效：左右滑进度。竖向不再调亮度/音量
-            if abs(p.x) > abs(p.y) {
+            let v0 = g.velocity(in: view)
+            if abs(p.x) > abs(p.y) || abs(v0.x) > abs(v0.y) {
                 panMode = 1
                 seekStartTime = player.currentTime().seconds
                 isSeeking = true
@@ -1092,10 +1095,13 @@ final class PlayerViewController: UIViewController {
 extension PlayerViewController: UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        // 竖直方向的拖动交给外层容器（竖屏全屏下滑退出），这里只管横向滑进度
+        // 竖直方向的拖动交给外层容器（竖屏全屏下滑退出），这里只管横向滑进度。
+        // 判定放宽一点：速度还很小时别急着否决，否则要按一会儿手势才起得来
         if let p = g as? UIPanGestureRecognizer {
             let v = p.velocity(in: view)
-            if abs(v.y) > abs(v.x) { return false }
+            let px = abs(v.x), py = abs(v.y)
+            if px < 60, py < 60 { return true }
+            if py > px * 1.15 { return false }
         }
         return true
     }
@@ -1103,6 +1109,8 @@ extension PlayerViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ a: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
         if a is UILongPressGestureRecognizer || b is UILongPressGestureRecognizer { return true }
+        // 和外层的下滑退出手势并存，避免互相取消导致左右滑动要试好几次
+        if a is UIPanGestureRecognizer, b is UIPanGestureRecognizer { return true }
         return false
     }
 
