@@ -1063,16 +1063,6 @@ final class DetailViewController: UIViewController {
         UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // 宽度变化（转屏 / 分屏）时保持 16:9，不再用一次性的 UIScreen 宽度
-        guard let c = playerHeightC else { return }
-        let h = floor(view.bounds.width * 9 / 16)
-        if abs(c.constant - h) > 0.5 {
-            c.constant = h
-        }
-    }
-
     /// 内嵌 ↔ 全屏
 
     /// 内嵌 ↔ 全屏（独立横屏容器，带常驻关闭按钮）
