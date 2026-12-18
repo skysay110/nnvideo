@@ -85,9 +85,37 @@ final class PlayerViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // MARK: 内嵌 / 全屏
+
+    enum Mode {
+        case fullscreen
+        case inline
+    }
+
+    /// 播放器呈现形态：详情页内嵌 or 整屏
+    var mode: Mode = .fullscreen
+    /// 形态切换过程中不要触发自动暂停
+    var isTransitioning = false
+    /// 点左上角收起（详情页负责把它收起或退出全屏）
+    var onRequestClose: (() -> Void)?
+    /// 点右下角全屏按钮（详情页负责切换形态）
+    var onToggleFullscreen: ((PlayerViewController) -> Void)?
+
+    /// 依据当前形态刷新顶部按钮的图标语义
+    func applyMode() {
+        let inline = (mode == .inline)
+        closeButton.setImage(UIImage(systemName: inline ? "chevron.down" : "xmark"), for: .normal)
+        if onToggleFullscreen != nil {
+            moreButton.setImage(UIImage(systemName: inline ? "arrow.up.left.and.arrow.down.right"
+                                                         : "arrow.down.right.and.arrow.up.left"),
+                                for: .normal)
+        }
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
     // MARK: 生命周期
 
-    override var prefersStatusBarHidden: Bool { return true }
+    override var prefersStatusBarHidden: Bool { return mode == .fullscreen }
     override var prefersHomeIndicatorAutoHidden: Bool { return true }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .allButUpsideDown }
 
@@ -104,6 +132,7 @@ final class PlayerViewController: UIViewController {
         updateDanmakuButton()
         loadCurrent()
         observeKeys()
+        applyMode()
     }
 
     override func viewDidLayoutSubviews() {
@@ -113,6 +142,7 @@ final class PlayerViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isTransitioning { return }
         saveHistory()
         player.pause()
     }
@@ -859,6 +889,10 @@ final class PlayerViewController: UIViewController {
     }
 
     @objc private func moreTap() {
+        if let toggle = onToggleFullscreen {
+            toggle(self)
+            return
+        }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
 
         sheet.addAction(UIAlertAction(title: danmakuOn ? "关闭弹幕" : "开启弹幕", style: .default) { [weak self] _ in
@@ -950,6 +984,10 @@ final class PlayerViewController: UIViewController {
     @objc private func closeTap() {
         saveHistory()
         player.pause()
+        if let close = onRequestClose {
+            close()
+            return
+        }
         dismiss(animated: true, completion: nil)
     }
 

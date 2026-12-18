@@ -1,4 +1,5 @@
 import UIKit
+import AVFoundation
 
 /// 详情页：模糊海报头图 + 立即播放 / 继续观看 + 简介 + 播放源 + 选集
 final class DetailViewController: UIViewController {
@@ -40,6 +41,13 @@ final class DetailViewController: UIViewController {
     private var playButton: PrimaryButton?
     private var continueButton: GlassButton?
     private var detailData: [String: Any]?
+
+    // MARK: 内嵌播放器
+
+    private let playerBox = UIView()
+    private var inlinePlayer: PlayerViewController?
+    private var playerHeightC: NSLayoutConstraint?
+    private var playerVisible = false
 
     init(vodId: String, fallbackName: String = "", fallbackPic: String = "") {
         self.vodId = vodId
@@ -131,6 +139,22 @@ final class DetailViewController: UIViewController {
 
         topFade.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topFade)
+
+        playerBox.backgroundColor = .black
+        playerBox.clipsToBounds = true
+        playerBox.isHidden = true
+        playerBox.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(playerBox)
+
+        let ph = playerBox.heightAnchor.constraint(equalToConstant: 0)
+        playerHeightC = ph
+        NSLayoutConstraint.activate([
+            playerBox.topAnchor.constraint(equalTo: view.topAnchor),
+            playerBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            playerBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ph
+        ])
+        view.bringSubviewToFront(playerBox)
         view.bringSubviewToFront(backButton)
 
         tipView.translatesAutoresizingMaskIntoConstraints = false
@@ -531,7 +555,113 @@ final class DetailViewController: UIViewController {
                                   sourceIndex: sourceIndex,
                                   episodes: src.episodes,
                                   index: index)
-        PlayerHost.shared.play(session: session, startAt: startAt)
+        playInline(session, startAt: startAt)
+    }
+
+    // MARK: - 内嵌播放（不再单独开一个页面）
+
+    private func playInline(_ session: PlaySession, startAt: Double) {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            Log.write("audio session err: \(error.localizedDescription)")
+        }
+
+        if let p = inlinePlayer {
+            p.load(session: session, startAt: startAt)
+            if p.parent == nil { attachInline(p) }
+            showPlayerBox(true)
+            return
+        }
+
+        let p = PlayerViewController(session: session, startAt: startAt)
+        p.mode = .inline
+        p.onRequestClose = { [weak self] player in self?.closePlayer(player) }
+        p.onToggleFullscreen = { [weak self] player in self?.toggleFullscreen(player) }
+        inlinePlayer = p
+        attachInline(p)
+        showPlayerBox(true)
+    }
+
+    private func attachInline(_ p: PlayerViewController) {
+        p.mode = .inline
+        p.isTransitioning = true
+        addChild(p)
+        playerBox.addSubview(p.view)
+        p.view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            p.view.topAnchor.constraint(equalTo: playerBox.topAnchor),
+            p.view.leadingAnchor.constraint(equalTo: playerBox.leadingAnchor),
+            p.view.trailingAnchor.constraint(equalTo: playerBox.trailingAnchor),
+            p.view.bottomAnchor.constraint(equalTo: playerBox.bottomAnchor)
+        ])
+        p.didMove(toParent: self)
+        p.applyMode()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { p.isTransitioning = false }
+    }
+
+    private func detachInline(_ p: PlayerViewController) {
+        p.isTransitioning = true
+        p.willMove(toParent: nil)
+        p.view.removeFromSuperview()
+        p.removeFromParent()
+    }
+
+    private func showPlayerBox(_ show: Bool) {
+        guard playerVisible != show else { return }
+        playerVisible = show
+        let h = floor(UIScreen.main.bounds.width * 9 / 16)
+        playerBox.isHidden = !show
+        playerHeightC?.constant = show ? h : 0
+        scroll.contentInset.top = show ? h : 0
+        scroll.scrollIndicatorInsets.top = show ? h : 0
+        backButton.isHidden = show
+        topFade.isHidden = show
+        UIView.animate(withDuration: 0.28) { self.view.layoutIfNeeded() }
+        if show {
+            scroll.setContentOffset(CGPoint(x: 0, y: -h), animated: true)
+        } else {
+            scroll.setContentOffset(.zero, animated: true)
+        }
+    }
+
+    /// 内嵌 ↔ 全屏
+    private func toggleFullscreen(_ p: PlayerViewController) {
+        if p.presentingViewController != nil {
+            p.isTransitioning = true
+            p.dismiss(animated: true) { [weak self] in
+                guard let self = self else { return }
+                self.attachInline(p)
+                self.showPlayerBox(true)
+            }
+            return
+        }
+        detachInline(p)
+        p.mode = .fullscreen
+        p.modalPresentationStyle = .fullScreen
+        p.modalTransitionStyle = .crossDissolve
+        present(p, animated: true) {
+            p.isTransitioning = false
+            p.applyMode()
+        }
+    }
+
+    /// 收起播放器
+    private func closePlayer(_ p: PlayerViewController) {
+        if p.presentingViewController != nil {
+            p.isTransitioning = true
+            p.dismiss(animated: true) { [weak self] in
+                guard let self = self else { return }
+                self.detachInline(p)
+                if self.inlinePlayer === p { self.inlinePlayer = nil }
+                self.showPlayerBox(false)
+            }
+            return
+        }
+        detachInline(p)
+        if inlinePlayer === p { inlinePlayer = nil }
+        showPlayerBox(false)
     }
 }
 
