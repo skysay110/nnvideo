@@ -677,10 +677,16 @@ final class DetailViewController: UIViewController {
             flashTip("这一集没有可下载的地址")
             return
         }
-        let ep = src.episodes[min(max(0, selectedEpisode), src.episodes.count - 1)]
+        let epIndex = min(max(0, selectedEpisode), src.episodes.count - 1)
+        let ep = src.episodes[epIndex]
+        // 同一集把所有线路都排进候选：当前线路解析不出来自动换下一条
+        var cands: [(playerId: String, url: String)] = [(src.playerId, ep.url)]
+        for s in sources where s.playerId != src.playerId {
+            guard epIndex < s.episodes.count else { continue }
+            cands.append((s.playerId, s.episodes[epIndex].url))
+        }
         DownloadManager.shared.start(vodId: vodId, vodName: fallbackName,
-                                     playerId: src.playerId, epUrl: ep.url,
-                                     episode: ep.name) { [weak self] _, msg in
+                                     episode: ep.name, candidates: cands) { [weak self] _, msg in
             self?.flashTip(msg)
         }
     }

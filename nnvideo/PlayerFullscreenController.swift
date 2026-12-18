@@ -223,6 +223,9 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     func zoomIn() {
         view.layoutIfNeeded()
         let pv = player.view!
+        exitRequested = false
+        enterToken += 1
+        let token = enterToken
         applyStartTransform()
         UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseInOut]) {
@@ -231,12 +234,14 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             self.dim.alpha = 1
         } completion: { _ in
             pv.clipsToBounds = false
+            guard !self.exitRequested, self.enterToken == token else { return }
             self.enterLandscape()
         }
         // 竖屏片不转；横屏片一边放大一边转屏
         if !player.isPortraitVideo {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
-                guard let self = self, self.view.window != nil else { return }
+                guard let self = self, self.view.window != nil,
+                      !self.exitRequested, self.enterToken == token else { return }
                 AppOrientation.lock(.landscape)
             }
         }
@@ -279,6 +284,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     }
 
     private func enterLandscape() {
+        guard !exitRequested else { return }
+        let token = enterToken
         // 竖屏片（短剧、竖版视频）不进横屏，全屏就是竖着铺满
         if player.isPortraitVideo {
             controlsReady = true
@@ -289,14 +296,17 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         controlsReady = true
         updateCloseAlpha(player.controlsVisibleForHost)
         // 1.2 秒还没转过去就再要一次真转屏（不做假转）
+        // 1.2 秒还没转过去就再要一次真转屏；期间用户已经退出就一律作废
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, !self.exitRequested, self.enterToken == token else { return }
             if self.isStillPortrait() { AppOrientation.lock(.landscape) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
-            UIView.animate(withDuration: 0.25) { self?.hint.alpha = 1 }
+            guard let self = self, !self.exitRequested, self.enterToken == token else { return }
+            UIView.animate(withDuration: 0.25) { self.hint.alpha = 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                UIView.animate(withDuration: 0.25) { self?.hint.alpha = 0 }
+                guard let self = self, !self.exitRequested, self.enterToken == token else { return }
+                UIView.animate(withDuration: 0.25) { self.hint.alpha = 0 }
             }
         }
     }
@@ -379,6 +389,10 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     private var isRotating = false
     /// 起始缩放是否已经摆好
     private var startApplied = false
+    /// 已经点了退出：进入动画和转屏的延时任务全部作废
+    private var exitRequested = false
+    /// 进入流程代际，退出时 +1，旧任务的回调对新代际一律无效
+    private var enterToken = 0
 
     override func viewWillTransition(to size: CGSize,
                                      with coordinator: UIViewControllerTransitionCoordinator) {
@@ -397,8 +411,21 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     private var awaitingPortrait = false
 
     func prepareExit() {
-        // 已经是竖屏（竖屏片全屏）就不用等转场了，立刻收缩
+        // 进入流程作废：放大完成回调、0.06/1.2 秒的转屏请求都不许再执行
+        exitRequested = true
+        enterToken += 1
+        // 还在放大途中就点了返回：把画面停在稳定全屏状态，直接进入收缩
+        stage.layer.removeAllAnimations()
+        dim.layer.removeAllAnimations()
+        closeBtn.layer.removeAllAnimations()
+        stage.transform = .identity
+        stage.alpha = 1
+        stage.isHidden = false
+        dim.alpha = 1
+
+        // 已经是竖屏（竖屏片全屏 / 还没转过去就点了返回）就不用等转场，立刻收缩
         if view.bounds.height >= view.bounds.width {
+            awaitingPortrait = false
             AppOrientation.lock(.portrait)
             onRotatedToPortrait?()
             return

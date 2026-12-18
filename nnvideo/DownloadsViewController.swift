@@ -168,9 +168,10 @@ extension DownloadsViewController: UITableViewDataSource, UITableViewDelegate {
             present(alert, animated: true, completion: nil)
             return
         }
-        let url = t.fileURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let episode = Episode(name: t.title, url: url.absoluteString)
+        // 离线 HLS 还走原地址播放，系统会自己用本地缓存
+        let src = t.playURL.isEmpty ? t.fileURL.absoluteString : t.playURL
+        if t.playURL.isEmpty && !FileManager.default.fileExists(atPath: t.fileURL.path) { return }
+        let episode = Episode(name: t.title, url: src)
         let session = PlaySession(vodId: t.vodId, vodName: t.vodName,
                                   pic: "", playerId: "local",
                                   sourceIndex: 0, episodes: [episode], index: 0)

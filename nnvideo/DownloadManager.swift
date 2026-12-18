@@ -25,9 +25,13 @@ struct DownloadTask {
     var state: DownloadState
     var note: String
     var byteSize: Int64
-    /// 待下载时留着原始信息，真正开始时再解析
-    var playerId: String = ""
-    var epUrl: String = ""
+    /// 本地文件（mp4）或离线 HLS 资产目录（movpkg）
+    var localPath: String = ""
+    /// 离线 HLS 播放时用远端地址，系统会自动走本地缓存
+    var playURL: String = ""
+    /// 同一集的多个线路，第一个解析不出来就换下一个
+    var candidates: [String] = []
+    var candidateIndex: Int = 0
 
     var fileURL: URL { DownloadManager.storageDir.appendingPathComponent(fileName) }
 
@@ -38,19 +42,20 @@ struct DownloadTask {
     }
 }
 
-/// 离线缓存：解析出真实地址后，mp4 直接下载，m3u8 转存成本地 mp4
+/// 离线缓存：
+/// - mp4 直接存文件
+/// - HLS(m3u8) 用系统 AVAssetDownloadURLSession 存成离线资产，播放时还走原地址即可离线看
 final class DownloadManager: NSObject {
 
     static let shared = DownloadManager()
 
     private(set) var tasks: [DownloadTask] = []
-    /// 列表有变化就回调，界面自己刷新
     var onChange: (() -> Void)?
 
-    private var session: URLSession!
+    private var httpSession: URLSession!
+    private var hlsSession: AVAssetDownloadURLSession!
+    private var assetTasks: [String: AVAssetDownloadTask] = [:]
     private var runningId: String?
-    private var exporting: AVAssetExportSession?
-    private var pollTimer: Timer?
 
     static var storageDir: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -61,31 +66,47 @@ final class DownloadManager: NSObject {
         return dir
     }
 
+    private static var manifestURL: URL {
+        storageDir.appendingPathComponent("manifest.json")
+    }
+
     override init() {
         super.init()
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
         cfg.timeoutIntervalForResource = 7200
-        session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        httpSession = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+
+        let hcfg = URLSessionConfiguration.background(withIdentifier: "nnvideo.hls.offline")
+        hcfg.timeoutIntervalForRequest = 20
+        hcfg.timeoutIntervalForResource = 7200
+        hlsSession = AVAssetDownloadURLSession(configuration: hcfg,
+                                               assetDownloadDelegate: self,
+                                               delegateQueue: OperationQueue.main)
+        loadManifest()
         scanDisk()
     }
 
     // MARK: - 对外接口
 
+    /// candidates: 同一集的多个线路（playerId|url），按顺序尝试
     @discardableResult
-    func start(vodId: String, vodName: String, playerId: String,
-               epUrl: String, episode: String,
+    func start(vodId: String, vodName: String, episode: String,
+               candidates: [(playerId: String, url: String)],
                done: ((Bool, String) -> Void)? = nil) -> Bool {
         let name = DownloadManager.fileName(vod: vodName, ep: episode)
-        if tasks.contains(where: { $0.fileName == name && $0.state != .failed }) {
+        if tasks.contains(where: { $0.fileName == name && ($0.state == .done || $0.state == .running) }) {
             done?(false, "这一集已经在缓存里了")
+            return false
+        }
+        guard !candidates.isEmpty else {
+            done?(false, "这一集没有可下载的地址")
             return false
         }
         var t = DownloadTask(id: name, vodId: vodId, vodName: vodName, episode: episode,
                              fileName: name, progress: 0, state: .waiting, note: "", byteSize: 0)
-        t.playerId = playerId
-        t.epUrl = epUrl
-        // 同一个视频重下一遍时，把之前失败的那条替换掉
+        t.candidates = candidates.map { "\($0.playerId)\u{1}\($0.url)" }
+        t.candidateIndex = 0
         tasks.removeAll { $0.fileName == name }
         tasks.insert(t, at: 0)
         notify()
@@ -101,7 +122,11 @@ final class DownloadManager: NSObject {
     func remove(id: String) {
         if let t = task(id: id) {
             if t.state == .running { cancelRunning() }
+            if !t.localPath.isEmpty {
+                try? FileManager.default.removeItem(atPath: t.localPath)
+            }
             try? FileManager.default.removeItem(at: t.fileURL)
+            removeManifest(id: id)
         }
         tasks.removeAll { $0.id == id }
         notify()
@@ -110,9 +135,11 @@ final class DownloadManager: NSObject {
     func removeAll() {
         cancelRunning()
         for t in tasks {
+            if !t.localPath.isEmpty { try? FileManager.default.removeItem(atPath: t.localPath) }
             try? FileManager.default.removeItem(at: t.fileURL)
         }
         tasks.removeAll()
+        try? FileManager.default.removeItem(at: DownloadManager.manifestURL)
         notify()
     }
 
@@ -126,31 +153,46 @@ final class DownloadManager: NSObject {
         tasks[idx].state = .running
         tasks[idx].progress = 0.01
         notify()
+        tryCandidate(id: t.id, index: t.candidateIndex)
+    }
 
-        PlayResolver.shared.resolve(playerId: t.playerId, epUrl: t.epUrl) { [weak self] url, via in
+    /// 逐个线路试解析，解析不出来就换下一条
+    private func tryCandidate(id: String, index: Int) {
+        guard let t = task(id: id) else { next(); return }
+        guard index < t.candidates.count else {
+            fail(id: id, note: "所有线路都取不到播放地址")
+            return
+        }
+        let parts = t.candidates[index].components(separatedBy: "\u{1}")
+        let playerId = parts.first ?? ""
+        let epUrl = parts.count > 1 ? parts[1] : ""
+        if let i = tasks.firstIndex(where: { $0.id == id }) { tasks[i].candidateIndex = index }
+
+        PlayResolver.shared.resolve(playerId: playerId, epUrl: epUrl) { [weak self] url, via in
             guard let self = self else { return }
             DispatchQueue.main.async {
-                guard self.runningId == t.id else { return }
+                guard self.runningId == id else { return }
                 guard let url = url else {
-                    self.fail(id: t.id, note: "线路解析失败：\(via)")
+                    // 这条线路解析失败，换下一条
+                    self.tryCandidate(id: id, index: index + 1)
                     return
                 }
-                let lower = url.absoluteString.lowercased()
-                if lower.contains(".mp4") {
-                    self.downloadDirect(id: t.id, url: url)
+                if url.absoluteString.lowercased().contains(".mp4") {
+                    self.downloadDirect(id: id, url: url)
                 } else {
-                    self.exportHLS(id: t.id, url: url)
+                    self.startHLSDownload(id: id, url: url)
                 }
+                _ = via
             }
         }
     }
 
     private func next() {
         runningId = nil
-        exporting = nil
-        stopPoll()
         pump()
     }
+
+    // MARK: - mp4 直下
 
     private func downloadDirect(id: String, url: URL) {
         var req = URLRequest(url: url, timeoutInterval: 30)
@@ -158,99 +200,38 @@ final class DownloadManager: NSObject {
         if let scheme = url.scheme, let host = url.host {
             req.setValue("\(scheme)://\(host)/", forHTTPHeaderField: "Referer")
         }
-        let task = session.downloadTask(with: req)
+        let task = httpSession.downloadTask(with: req)
         task.taskDescription = id
         task.resume()
     }
 
     static let browserUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
-    private func exportHLS(id: String, url: URL) {
+    // MARK: - HLS 离线资产
+
+    private func startHLSDownload(id: String, url: URL) {
         guard let t = task(id: id) else { next(); return }
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": DownloadManager.browserUA]])
-        asset.loadValuesAsynchronously(forKeys: ["exportable", "tracks"]) { [weak self] in
-            DispatchQueue.main.async {
-                guard let self = self, self.runningId == id else { return }
-                var err: NSError?
-                let st = asset.statusOfValue(forKey: "exportable", error: &err)
-                guard st == .loaded else {
-                    self.fail(id: id, note: "这个源不支持缓存（加密流或防盗链）")
-                    return
-                }
-                // 挑一个这个资源真正支持的预设
-                let presets = AVAssetExportSession.exportPresets(compatibleWith: asset)
-                let order = [AVAssetExportPresetHighestQuality, AVAssetExportPresetMediumQuality,
-                             AVAssetExportPresetLowQuality, AVAssetExportPresetPassthrough]
-                guard let presetName = order.first(where: { presets.contains($0) }) ?? presets.first else {
-                    self.fail(id: id, note: "这个源转不了，换条线路试试")
-                    return
-                }
-                guard let ex = AVAssetExportSession(asset: asset, presetName: presetName) else {
-                    self.fail(id: id, note: "这个源转不了，换条线路试试")
-                    return
-                }
-                // 按它支持的封装来（有的源只能写 mov）
-                let ext = ex.supportedFileTypes.contains(.mp4) ? "mp4"
-                        : (ex.supportedFileTypes.contains(.mov) ? "mov" : "mp4")
-                var name = t.fileName
-                if ext != "mp4" {
-                    name = (name as NSString).deletingPathExtension + "." + ext
-                }
-                if let i = self.tasks.firstIndex(where: { $0.id == id }) {
-                    self.tasks[i].fileName = name
-                }
-                let out = DownloadManager.storageDir.appendingPathComponent(name)
-                try? FileManager.default.removeItem(at: out)
-
-                ex.outputURL = out
-                ex.outputFileType = ext == "mp4" ? .mp4 : .mov
-                ex.shouldOptimizeForNetworkUse = true
-                self.exporting = ex
-                self.startPoll(id: id)
-
-                ex.exportAsynchronously { [weak self] in
-                    DispatchQueue.main.async {
-                        guard let self = self, self.runningId == id else { return }
-                        self.stopPoll()
-                        if ex.status == .completed {
-                            self.finish(id: id, url: out)
-                        } else if ex.status == .cancelled {
-                            self.next()
-                        } else {
-                            let e = ex.error as NSError?
-                            let code = e.map { "(\($0.domain) \($0.code))" } ?? ""
-                            self.fail(id: id, note: "转存失败 \(code) 换条线路试试")
-                        }
-                    }
-                }
-            }
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": [
+                "User-Agent": DownloadManager.browserUA,
+                "Referer": "\(url.scheme ?? "https")://\(url.host ?? "")/"
+            ]
+        ])
+        let title = "nn-\(abs(id.hashValue))"
+        guard let at = hlsSession.makeAssetDownloadTask(asset: asset,
+                                                        assetTitle: title,
+                                                        assetArtworkData: nil,
+                                                        options: [AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: 2_000_000]) else {
+            fail(id: id, note: "系统不接受这个视频流，换个线路试试")
+            return
         }
-    }
-
-    private func startPoll(id: String) {
-        stopPoll()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            guard let self = self, let ex = self.exporting else { return }
-            self.update(id: id, progress: Double(ex.progress))
+        at.taskDescription = id
+        assetTasks[id] = at
+        if let i = tasks.firstIndex(where: { $0.id == id }) {
+            tasks[i].playURL = url.absoluteString
+            tasks[i].fileName = title + ".movpkg"
         }
-    }
-
-    private func stopPoll() {
-        pollTimer?.invalidate()
-        pollTimer = nil
-    }
-
-    private func cancelRunning() {
-        session.getAllTasks { list in
-            for t in list where t.state == .running { t.cancel() }
-        }
-        exporting?.cancelExport()
-        stopPoll()
-        if let id = runningId, let i = tasks.firstIndex(where: { $0.id == id }) {
-            tasks.remove(at: i)
-        }
-        runningId = nil
-        exporting = nil
+        at.resume()
     }
 
     // MARK: - 状态更新
@@ -263,18 +244,33 @@ final class DownloadManager: NSObject {
         notify()
     }
 
-    private func finish(id: String, url: URL) {
+    private func finishFile(id: String, url: URL) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { next(); return }
         let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         guard size > 1024 else {
             try? FileManager.default.removeItem(at: url)
-            fail(id: id, note: "转存出来的文件是空的")
+            fail(id: id, note: "下载下来是空文件，换个线路试试")
             return
         }
         tasks[i].state = .done
         tasks[i].progress = 1
         tasks[i].byteSize = size
         tasks[i].note = ""
+        tasks[i].localPath = url.path
+        notify()
+        next()
+    }
+
+    private func finishAsset(id: String, location: URL, remote: String) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { next(); return }
+        let size = DownloadManager.directorySize(location)
+        tasks[i].state = .done
+        tasks[i].progress = 1
+        tasks[i].note = ""
+        tasks[i].byteSize = size
+        tasks[i].localPath = location.path
+        tasks[i].playURL = remote
+        saveManifest(tasks[i])
         notify()
         next()
     }
@@ -284,6 +280,10 @@ final class DownloadManager: NSObject {
             tasks[i].state = .failed
             tasks[i].note = note
             tasks[i].progress = 0
+            if !tasks[i].localPath.isEmpty {
+                try? FileManager.default.removeItem(atPath: tasks[i].localPath)
+                tasks[i].localPath = ""
+            }
             try? FileManager.default.removeItem(at: tasks[i].fileURL)
         }
         notify()
@@ -298,21 +298,90 @@ final class DownloadManager: NSObject {
         }
     }
 
+    private func cancelRunning() {
+        httpSession.getAllTasks { list in
+            for t in list where t.state == .running { t.cancel() }
+        }
+        if let id = runningId {
+            assetTasks[id]?.cancel()
+            assetTasks[id] = nil
+            if let i = tasks.firstIndex(where: { $0.id == id }) {
+                tasks.remove(at: i)
+            }
+        }
+        runningId = nil
+    }
+
+    // MARK: - 清单
+
+    private func saveManifest(_ t: DownloadTask) {
+        var list = (try? JSONSerialization.jsonObject(with: Data(contentsOf: DownloadManager.manifestURL))) as? [[String: Any]] ?? []
+        list.removeAll { ($0["id"] as? String) == t.id }
+        list.append([
+            "id": t.id, "vodId": t.vodId, "vodName": t.vodName, "episode": t.episode,
+            "fileName": t.fileName, "localPath": t.localPath, "playURL": t.playURL,
+            "byteSize": t.byteSize, "title": t.title
+        ])
+        if let data = try? JSONSerialization.data(withJSONObject: list) {
+            try? data.write(to: DownloadManager.manifestURL)
+        }
+    }
+
+    private func removeManifest(id: String) {
+        guard var list = (try? JSONSerialization.jsonObject(with: Data(contentsOf: DownloadManager.manifestURL))) as? [[String: Any]] else { return }
+        list.removeAll { ($0["id"] as? String) == id }
+        if let data = try? JSONSerialization.data(withJSONObject: list) {
+            try? data.write(to: DownloadManager.manifestURL)
+        }
+    }
+
+    private func loadManifest() {
+        guard let list = (try? JSONSerialization.jsonObject(with: Data(contentsOf: DownloadManager.manifestURL))) as? [[String: Any]] else { return }
+        for d in list {
+            guard let id = d["id"] as? String,
+                  let local = d["localPath"] as? String,
+                  FileManager.default.fileExists(atPath: local) else { continue }
+            var t = DownloadTask(id: id, vodId: d["vodId"] as? String ?? "",
+                                 vodName: d["vodName"] as? String ?? "",
+                                 episode: d["episode"] as? String ?? "",
+                                 fileName: d["fileName"] as? String ?? id,
+                                 progress: 1, state: .done, note: "",
+                                 byteSize: (d["byteSize"] as? NSNumber)?.int64Value ?? 0)
+            t.localPath = local
+            t.playURL = d["playURL"] as? String ?? ""
+            if t.vodName.isEmpty { t.vodName = d["title"] as? String ?? "" }
+            tasks.append(t)
+        }
+    }
+
     // MARK: - 文件
 
-    /// 已经存在磁盘上的缓存，启动时读回来
     private func scanDisk() {
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(at: DownloadManager.storageDir,
                                                  includingPropertiesForKeys: [.fileSizeKey])) ?? []
         for u in files where ["mp4", "mov"].contains(u.pathExtension.lowercased()) {
+            if tasks.contains(where: { $0.localPath == u.path }) { continue }
             let size = Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             guard size > 1024 else { continue }
             let base = u.deletingPathExtension().lastPathComponent
-            tasks.append(DownloadTask(id: u.lastPathComponent, vodId: "", vodName: base,
-                                      episode: "", fileName: u.lastPathComponent,
-                                      progress: 1, state: .done, note: "", byteSize: size))
+            var t = DownloadTask(id: u.lastPathComponent, vodId: "", vodName: base,
+                                 episode: "", fileName: u.lastPathComponent,
+                                 progress: 1, state: .done, note: "", byteSize: size)
+            t.localPath = u.path
+            tasks.append(t)
         }
+    }
+
+    private static func directorySize(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        if let en = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let f as URL in en {
+                total += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+        }
+        return total
     }
 
     private static func fileName(vod: String, ep: String) -> String {
@@ -371,15 +440,58 @@ extension DownloadManager: URLSessionDownloadDelegate {
             return
         }
         DispatchQueue.main.async { [weak self] in
-            self?.finish(id: id, url: dest)
+            self?.finishFile(id: id, url: dest)
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error = error, let id = task.taskDescription else { return }
         if (error as NSError).code == NSURLErrorCancelled { return }
+        if task is AVAssetDownloadTask { return }  // HLS 走自己的回调
         DispatchQueue.main.async { [weak self] in
             self?.fail(id: id, note: error.localizedDescription)
+        }
+    }
+}
+
+// MARK: - HLS 离线资产下载
+
+extension DownloadManager: AVAssetDownloadDelegate {
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                    didLoad timeRange: CMTimeRange,
+                    totalTimeRangesLoaded loadedTimeRanges: [NSValue],
+                    timeRangeExpectedToLoad: CMTimeRange) {
+        guard let id = assetDownloadTask.taskDescription else { return }
+        var loaded = 0.0
+        for v in loadedTimeRanges {
+            loaded += v.timeRangeValue.duration.seconds
+        }
+        let expect = timeRangeExpectedToLoad.duration.seconds
+        let p = expect > 0 ? loaded / expect : 0
+        DispatchQueue.main.async { [weak self] in
+            self?.update(id: id, progress: p)
+        }
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        guard let id = assetDownloadTask.taskDescription else { return }
+        let remote = task(id: id)?.playURL ?? ""
+        assetTasks[id] = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.finishAsset(id: id, location: location, remote: remote)
+        }
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                    didCompleteWithError error: Error?) {
+        guard let id = assetDownloadTask.taskDescription else { return }
+        assetTasks[id] = nil
+        guard let error = error else { return }
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.fail(id: id, note: "缓存中断：\(error.localizedDescription)")
         }
     }
 }
