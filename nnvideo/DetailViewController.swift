@@ -577,8 +577,14 @@ final class DetailViewController: UIViewController {
 
         let p = PlayerViewController(session: session, startAt: startAt)
         p.mode = .inline
-        p.onRequestClose = { [weak self] player in self?.closePlayer(player) }
-        p.onToggleFullscreen = { [weak self] player in self?.toggleFullscreen(player) }
+        p.onRequestClose = { [weak self] (player: PlayerViewController) -> Void in
+            guard let self = self else { return }
+            self.closePlayer(player)
+        }
+        p.onToggleFullscreen = { [weak self] (player: PlayerViewController) -> Void in
+            guard let self = self else { return }
+            self.toggleFullscreen(player)
+        }
         inlinePlayer = p
         attachInline(p)
         showPlayerBox(true)
