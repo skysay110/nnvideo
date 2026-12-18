@@ -7,7 +7,7 @@ final class HistoryViewController: UIViewController {
     private let header = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let clearButton = GlassButton(title: "清空", icon: "trash")
+    private let clearButton = GlassIconButton(icon: "trash", size: 38)
     private let table = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = UILabel()
     private let emptyIcon = UIImageView()
@@ -111,8 +111,6 @@ final class HistoryViewController: UIViewController {
 
             clearButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
             clearButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            clearButton.widthAnchor.constraint(equalToConstant: 82),
-            clearButton.heightAnchor.constraint(equalToConstant: 40),
 
             table.topAnchor.constraint(equalTo: header.bottomAnchor),
             table.leadingAnchor.constraint(equalTo: view.leadingAnchor),

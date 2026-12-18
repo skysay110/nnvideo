@@ -38,9 +38,6 @@ final class RootTabController: UITabBarController {
             nav.tabBarItem = UITabBarItem(title: cfg.1,
                                           image: UIImage(systemName: cfg.2),
                                           tag: i)
-            if cfg.1 == "我的" {
-                nav.tabBarItem.badgeValue = "10"
-            }
             stack.append(nav)
         }
         viewControllers = stack

@@ -168,7 +168,7 @@ final class RankViewController: UIViewController {
         table.reloadData()
     }
 
-'    /// 榜单分类跟着 /types 走，和首页分类条保持一致
+    /// 榜单分类跟着 /types 走，和首页分类条保持一致
     private func loadTypes() {
         API.shared.get("/types") { [weak self] obj in
             guard let self = self else { return }
@@ -187,7 +187,7 @@ final class RankViewController: UIViewController {
         }
     }
 
-    private func reload() {'
+    private func reload() {
         token += 1
         page = 1
         loading = false
