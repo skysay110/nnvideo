@@ -200,7 +200,7 @@ final class DetailViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let h = floor(view.bounds.width * 9 / 16)
+        let h = playerBoxHeight
         if let c = playerHeightC, abs(c.constant - h) > 0.5 {
             c.constant = h
         }
@@ -1054,10 +1054,17 @@ final class DetailViewController: UIViewController {
         }
     }
 
+    /// 视频区高度：宽度 16:9，但不超过屏高（横过来时不能顶出去）
+    private var playerBoxHeight: CGFloat {
+        let byWidth = floor(view.bounds.width * 9 / 16)
+        let cap = floor(view.bounds.height * 0.9)
+        return min(byWidth, cap)
+    }
+
     private func showPlayerBox(_ show: Bool) {
         playerVisible = show
         playerBox.isHidden = false
-        let h = floor(view.bounds.width * 9 / 16)
+        let h = playerBoxHeight
         guard let c = playerHeightC, abs(c.constant - h) > 0.5 else { return }
         c.constant = h
         UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
