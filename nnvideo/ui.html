@@ -106,6 +106,32 @@ window.__nn_fail = function(msg){
   w.err(new Error(msg));
 };
 
+/* ---------- 封面图：原生按海报规则下载+解密后回传 data URL ---------- */
+var imgSeq = 0, imgWaiters = {};
+function imgSrc(url){
+  return new Promise(function(ok){
+    if (!url) return ok('');
+    var id = String(++imgSeq);
+    imgWaiters[id] = ok;
+    try { window.webkit.messageHandlers.nn.postMessage('IMG|' + id + '|' + url); }
+    catch(e){ delete imgWaiters[id]; ok(''); }
+  });
+}
+window.__nn_img = function(id, dataUrl){
+  var f = imgWaiters[id]; delete imgWaiters[id];
+  if (f) f(dataUrl || '');
+};
+function loadImgs(root){
+  var nodes = (root || document).querySelectorAll('img[data-src]');
+  Array.prototype.forEach.call(nodes, function(im){
+    var u = im.getAttribute('data-src');
+    im.removeAttribute('data-src');
+    imgSrc(u).then(function(d){
+      if (d) im.src = d; else im.style.opacity = .15;
+    });
+  });
+}
+
 var LOG = [];
 function log(s){
   LOG.push(s); if (LOG.length > 40) LOG.shift();
@@ -186,10 +212,11 @@ function renderGrid(){
   }
   el('grid').innerHTML = S.list.map(function(v){
     return '<div class="card" data-id="' + esc(v.vod_id) + '">' +
-      '<img class="thumb" loading="lazy" src="' + esc(v.vod_pic || '') + '" onerror="this.style.opacity=.15">' +
+      '<img class="thumb" loading="lazy" data-src="' + esc(v.vod_pic || '') + '">' +
       (v.vod_remarks ? '<div class="tag">' + esc(v.vod_remarks) + '</div>' : '') +
       '<div class="name">' + esc(v.vod_name) + '</div></div>';
   }).join('');
+  loadImgs(el('grid'));
   Array.prototype.forEach.call(document.querySelectorAll('.card'), function(c){
     c.onclick = function(){ openDetail(c.dataset.id); };
   });
@@ -248,7 +275,7 @@ function renderDetail(d){
 
   el('dbody').innerHTML =
     '<div class="top">' +
-      '<img class="poster" src="' + esc(d.vod_pic || '') + '" onerror="this.style.opacity=.15">' +
+      '<img class="poster" data-src="' + esc(d.vod_pic || '') + '">' +
       '<div class="meta"><h2>' + esc(d.vod_name || '') + '</h2>' +
         '<p>' + meta.join(' · ') + '</p>' +
         (d.vod_total ? '<p>共 ' + esc(d.vod_total) + ' 集</p>' : '') +
@@ -259,6 +286,7 @@ function renderDetail(d){
     '<div class="sect"><h3><s></s>播放源</h3>' +
       (opts ? '<select class="sel" id="srcsel">' + opts + '</select>' : '<div class="err">该内容暂无可用播放源</div>') +
       '<div class="eps" id="eps"></div></div>';
+  loadImgs(el('dbody'));
 
   if (d.vod_content){
     el('more').onclick = function(){
@@ -374,7 +402,21 @@ async function resolvePlayUrl(playerId, epUrl){
   try { cfg = await loadConfig(); } catch(e){ log('config: ' + e.message); }
   var errs = [];
 
-  // 1) 首选：该源自己的解析接口
+  // 1) 吃瓜系标识（xxx_51cg）：先用实测秒开的 cg 线路
+  if (/_51cg$/.test(raw)){
+    var cg = (cfg && cfg.src4 && cfg.src4.yUrl) || 'http://116.211.150.40:5231/cg/jx.php?id=';
+    var t1 = Date.now();
+    try {
+      var u2 = await tryParse(cg + raw, '');
+      log('cg ' + (Date.now() - t1) + 'ms ok');
+      return {url: u2, via: '吃瓜线路', fallback: false};
+    } catch(e){
+      errs.push('吃瓜线路 ' + e.message);
+      log('cg fail: ' + e.message);
+    }
+  }
+
+  // 2) 该源自己的解析接口
   var p = parserOf(cfg, playerId);
   if (p && p.url && p.enable !== 0 && p.enable !== '0'){
     var t0 = Date.now();
@@ -385,18 +427,6 @@ async function resolvePlayUrl(playerId, epUrl){
     } catch(e){
       errs.push((p.player_name || playerId) + ' ' + e.message);
       log((p.player_name || playerId) + ' fail: ' + e.message);
-    }
-  }
-
-  // 2) 备用：吃瓜专用 cg 线路（51cg 的完整标识原样传）
-  if (/_51cg$/.test(raw)){
-    var cg = (cfg && cfg.src4 && cfg.src4.yUrl) || 'http://116.211.150.40:5231/cg/jx.php?id=';
-    try {
-      var u2 = await tryParse(cg + raw, '');
-      return {url: u2, via: '备用·吃瓜线路', fallback: true};
-    } catch(e){
-      errs.push('备用·吃瓜线路 ' + e.message);
-      log('cg fail: ' + e.message);
     }
   }
 

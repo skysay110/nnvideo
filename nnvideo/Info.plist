@@ -49,11 +49,10 @@
 	<string>UIStatusBarStyleLightContent</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<!-- 只保留这一项。注意：iOS 10+ 如果同时出现 NSAllowsArbitraryLoadsInWebContent / NSAllowsArbitraryLoadsForMedia，
+		     NSAllowsArbitraryLoads 会被系统忽略，导致 URLSession 的 http 请求和 AVPlayer 的 http 流全部被 ATS 拦截。
+		     只写 NSAllowsArbitraryLoads=true 时，网络请求、网页内容、媒体播放三类全部放行。 -->
 		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<true/>
-		<key>NSAllowsArbitraryLoadsForMedia</key>
 		<true/>
 	</dict>
 	<key>UIFileSharingEnabled</key>

@@ -41,4 +41,66 @@ enum Crypto {
         while data.last == 0 { data.removeLast() }
         return data
     }
+
+    /// AES-128-CBC + PKCS7 解密（封面图 aes_raw 用）
+    static func decryptCBC(_ raw: Data, key: [UInt8], iv: [UInt8]) -> Data? {
+        guard raw.count % 16 == 0, !raw.isEmpty, key.count == 16, iv.count == 16 else { return nil }
+        var out = [UInt8](repeating: 0, count: raw.count + kCCBlockSizeAES128)
+        var moved = 0
+        let status = raw.withUnsafeBytes { rawPtr -> CCCryptorStatus in
+            key.withUnsafeBytes { keyPtr -> CCCryptorStatus in
+                iv.withUnsafeBytes { ivPtr -> CCCryptorStatus in
+                    CCCrypt(CCOperation(kCCDecrypt),
+                            CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(0),
+                            keyPtr.baseAddress, key.count,
+                            ivPtr.baseAddress,
+                            rawPtr.baseAddress, raw.count,
+                            &out, out.count,
+                            &moved)
+                }
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        var data = Data(out.prefix(moved))
+        if let last = data.last, last >= 1, last <= 16, Int(last) <= data.count {
+            let pad = Int(last)
+            let tail = data.suffix(pad)
+            if tail.allSatisfy({ $0 == last }) {
+                data.removeLast(pad)
+                return data
+            }
+        }
+        return data
+    }
+
+    /// AES-128-ECB + PKCS7 解密（封面图 aes_ecb_base64 用）
+    static func decryptECB(_ raw: Data, key: [UInt8]) -> Data? {
+        guard raw.count % 16 == 0, !raw.isEmpty, key.count == 16 else { return nil }
+        var out = [UInt8](repeating: 0, count: raw.count + kCCBlockSizeAES128)
+        var moved = 0
+        let status = raw.withUnsafeBytes { rawPtr -> CCCryptorStatus in
+            key.withUnsafeBytes { keyPtr -> CCCryptorStatus in
+                CCCrypt(CCOperation(kCCDecrypt),
+                        CCAlgorithm(kCCAlgorithmAES),
+                        CCOptions(kCCOptionECBMode),
+                        keyPtr.baseAddress, key.count,
+                        nil,
+                        rawPtr.baseAddress, raw.count,
+                        &out, out.count,
+                        &moved)
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        var data = Data(out.prefix(moved))
+        if let last = data.last, last >= 1, last <= 16, Int(last) <= data.count {
+            let pad = Int(last)
+            let tail = data.suffix(pad)
+            if tail.allSatisfy({ $0 == last }) {
+                data.removeLast(pad)
+                return data
+            }
+        }
+        return data
+    }
 }

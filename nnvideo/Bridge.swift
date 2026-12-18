@@ -6,7 +6,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     static let shared = Bridge()
 
     weak var webView: WKWebView?
-    let base = "https://ccc.chaojichaojichanga.com:35620"
+    static let apiBase = "https://ccc.chaojichaojichanga.com:35620"
+    let base = Bridge.apiBase
     private let queue = DispatchQueue(label: "nn.net", qos: .userInitiated)
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -51,6 +52,23 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 PlayerHost.shared.play(url: u, title: title)
             } else {
                 Bridge.log("PLAY bad url")
+            }
+            return
+        }
+        // IMG|编号|图片地址 —— 按海报规则下载/解密封面，回传 data: URL
+        if body.hasPrefix("IMG|") {
+            let parts = body.dropFirst(4).split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2 else { return }
+            let id = String(parts[0]).filter { $0.isNumber || $0.isLetter }
+            let urlStr = String(parts[1])
+            PosterLoader.shared.load(urlString: urlStr) { [weak self] data in
+                guard let self = self else { return }
+                guard let data = data, !data.isEmpty else {
+                    self.imgDone(id: id, dataUrl: "")
+                    return
+                }
+                let dataUrl = "data:\(PosterLoader.shared.mime(of: data));base64,\(data.base64EncodedString())"
+                self.imgDone(id: id, dataUrl: dataUrl)
             }
             return
         }
@@ -106,16 +124,33 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private func sendSync(_ req: URLRequest, wait: Double) -> Data? {
         let sem = DispatchSemaphore(value: 0)
         var result: Data?
-        let task = session.dataTask(with: req) { data, _, _ in
+        var status = -1
+        var errText = ""
+        let task = session.dataTask(with: req) { data, resp, err in
             result = data
+            status = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            errText = err?.localizedDescription ?? ""
             sem.signal()
         }
         task.resume()
         if sem.wait(timeout: .now() + wait) == .timedOut {
             task.cancel()
+            Bridge.log("net timeout host=" + (req.url?.host ?? "?"))
             return nil
         }
+        if result == nil {
+            Bridge.log("net err host=" + (req.url?.host ?? "?") + " status=\(status) err=\(errText)")
+        }
         return result
+    }
+
+    // MARK: - 封面回传
+
+    private func imgDone(id: String, dataUrl: String) {
+        let js = "window.__nn_img('\(id)','\(dataUrl)')"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     // MARK: - 回传给 JS

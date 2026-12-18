@@ -8,6 +8,7 @@ final class PlayerHost: NSObject {
     static let shared = PlayerHost()
     private var player: AVPlayer?
     private var vc: AVPlayerViewController?
+    private var statusObs: NSKeyValueObservation?
 
     func play(url: URL, title: String) {
         DispatchQueue.main.async {
@@ -32,6 +33,19 @@ final class PlayerHost: NSObject {
             c.modalPresentationStyle = .fullScreen
             self.vc = c
 
+            self.statusObs = item.observe(\.status, options: [.new, .initial]) { [weak self] it, _ in
+                switch it.status {
+                case .readyToPlay:
+                    Bridge.log("item readyToPlay")
+                case .failed:
+                    let msg = it.error?.localizedDescription ?? "unknown"
+                    Bridge.log("item failed: \(msg)")
+                    DispatchQueue.main.async { self?.showError(msg) }
+                default:
+                    break
+                }
+            }
+
             NotificationCenter.default.addObserver(self,
                 selector: #selector(self.itemFailed(_:)),
                 name: .AVPlayerItemFailedToPlayToEndTime, object: item)
@@ -48,11 +62,20 @@ final class PlayerHost: NSObject {
 
     @objc private func itemFailed(_ note: Notification) {
         let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
-        Bridge.log("player failed: \(err?.localizedDescription ?? "unknown")")
+        let msg = err?.localizedDescription ?? "unknown"
+        Bridge.log("player failed: \(msg)")
+        DispatchQueue.main.async { [weak self] in self?.showError(msg) }
     }
 
     @objc private func itemStalled(_ note: Notification) {
         Bridge.log("player stalled")
+    }
+
+    private func showError(_ msg: String) {
+        guard let top = PlayerHost.topViewController() else { return }
+        let a = UIAlertController(title: "播放失败", message: msg, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "好", style: .default, handler: nil))
+        top.present(a, animated: true, completion: nil)
     }
 
     static func topViewController() -> UIViewController? {

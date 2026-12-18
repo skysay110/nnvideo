@@ -1,0 +1,219 @@
+import Foundation
+import CommonCrypto
+
+/// 封面图加载：对齐安卓端「海报图片规则」机制
+/// 1. 请求 /images/poster-rules 拿到规则（每个封面域名对应 origin / 加密方式 / key / iv / UA）
+/// 2. 把封面地址的域名替换成规则里的 origin，按规则带 UA 下载
+/// 3. 下载到的内容按 mode 解密（aes_raw / xor_100 / rewrite_only ...）得到真正的图片
+final class PosterLoader {
+    static let shared = PosterLoader()
+
+    struct Rule {
+        let marker: String
+        let origin: String
+        let mode: String
+        let key: String
+        let iv: String
+        let userAgent: String
+    }
+
+    private var rules: [String: Rule] = [:]
+    private var rulesLoaded = false
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "nn.poster", qos: .userInitiated, attributes: .concurrent)
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.urlCache = nil
+        c.timeoutIntervalForRequest = 15
+        return URLSession(configuration: c)
+    }()
+
+    // MARK: - 对外入口（任意线程调用，完成后在主线程回调）
+
+    func load(urlString: String, completion: @escaping (Data?) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.ensureRules()
+            let data = self.fetchSync(urlString)
+            DispatchQueue.main.async { completion(data) }
+        }
+    }
+
+    // MARK: - 规则
+
+    private func ensureRules() {
+        lock.lock()
+        let loaded = rulesLoaded
+        lock.unlock()
+        if loaded { return }
+
+        let urlStr = Bridge.apiBase + "/images/poster-rules"
+        guard let u = URL(string: urlStr) else { return }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 10
+        req.setValue("1.7.0", forHTTPHeaderField: "v")
+        req.setValue("ios", forHTTPHeaderField: "p")
+        req.setValue("com.fei.sdf.hdhsj", forHTTPHeaderField: "pkg")
+        req.setValue("prince/1.7.0", forHTTPHeaderField: "User-Agent")
+        guard let body = sendSync(req, wait: 12) else {
+            Bridge.log("poster rules: network fail")
+            return
+        }
+        guard let text = String(data: body, encoding: .utf8),
+              let plain = Crypto.decrypt(base64: text, path: "/images/poster-rules"),
+              let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
+              let data = obj["data"] as? [String: Any],
+              let arr = data["rules"] as? [[String: Any]] else {
+            Bridge.log("poster rules: decrypt/parse fail")
+            return
+        }
+        var map: [String: Rule] = [:]
+        for r in arr {
+            let marker = (r["marker"] as? String ?? "").lowercased()
+            if marker.isEmpty { continue }
+            map[marker] = Rule(marker: marker,
+                               origin: r["origin"] as? String ?? "",
+                               mode: r["mode"] as? String ?? "",
+                               key: r["key"] as? String ?? "",
+                               iv: r["iv"] as? String ?? "",
+                               userAgent: r["user_agent"] as? String ?? "")
+        }
+        lock.lock()
+        rules = map
+        rulesLoaded = true
+        lock.unlock()
+        Bridge.log("poster rules loaded: \(map.count)")
+    }
+
+    // MARK: - 下载 + 解密
+
+    private func fetchSync(_ urlString: String) -> Data? {
+        guard var url = URL(string: urlString), let host = url.host?.lowercased() else { return nil }
+
+        lock.lock()
+        let rule = rules[host]
+        lock.unlock()
+
+        var ua = ""
+        if let r = rule, !r.origin.isEmpty {
+            var origin = r.origin
+            while origin.hasSuffix("/") { origin.removeLast() }
+            // 原地址里 域名之后的部分（路径 + 查询）
+            if let schemeRange = urlString.range(of: "://"),
+               let slash = urlString[schemeRange.upperBound...].firstIndex(of: "/") {
+                let suffix = String(urlString[slash...])
+                if let rewritten = URL(string: origin + suffix) {
+                    url = rewritten
+                }
+            }
+            ua = r.userAgent
+        }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        if !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
+        guard let raw = sendSync(req, wait: 18), !raw.isEmpty else {
+            Bridge.log("img network fail host=\(url.host ?? "?")")
+            return nil
+        }
+
+        if let r = rule {
+            if let decoded = decode(raw, rule: r) {
+                return decoded
+            }
+            Bridge.log("img decode fail mode=\(r.mode) host=\(host)")
+            return nil
+        }
+        return raw
+    }
+
+    /// 对齐安卓 n4/e 的处理：先看是不是已经是图片；不是再按 mode 还原
+    private func decode(_ data: Data, rule: Rule) -> Data? {
+        if PosterLoader.isImage(data) { return data }
+        switch rule.mode {
+        case "rewrite_only":
+            return data
+        case "xor_100":
+            var bytes = [UInt8](data)
+            let k = Array(rule.key.utf8)
+            guard !k.isEmpty else { return data }
+            let n = min(bytes.count, 100)
+            if n > 0 {
+                for i in 0..<n { bytes[i] ^= k[i % k.count] }
+            }
+            let out = Data(bytes)
+            return PosterLoader.isImage(out) ? out : nil
+        case "aes_raw":
+            let key = Array(rule.key.utf8)
+            let iv = Array(rule.iv.utf8)
+            if let out = Crypto.decryptCBC(data, key: key, iv: iv), PosterLoader.isImage(out) { return out }
+            return nil
+        case "aes_base64":
+            if let raw = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
+                let key = Array(rule.key.utf8)
+                let iv = Array(rule.iv.utf8)
+                let k2 = key.count == 16 ? key : PosterLoader.md5Key(rule.key)
+                if let out = Crypto.decryptCBC(raw, key: k2, iv: iv), PosterLoader.isImage(out) { return out }
+            }
+            return nil
+        case "aes_filename_md5":
+            // key 为空，用文件名 md5 派生 16 字节密钥
+            return nil
+        case "aes_ecb_base64":
+            if let raw = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
+                let key = Array(rule.key.utf8)
+                if key.count == 16, let out = Crypto.decryptECB(raw, key: key), PosterLoader.isImage(out) { return out }
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    static func md5Key(_ s: String) -> [UInt8] {
+        let bytes = Array(s.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        CC_MD5(bytes, CC_LONG(bytes.count), &digest)
+        // 转成 32 位 hex 字符串的前 16 个字符
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return Array(hex.prefix(16).utf8)
+    }
+
+    static func isImage(_ data: Data) -> Bool {
+        let b = [UInt8](data.prefix(12))
+        if b.count >= 2 && b[0] == 0xFF && b[1] == 0xD8 { return true }              // JPEG
+        if b.count >= 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 { return true } // PNG
+        if b.count >= 6 && (String(bytes: b[0..<6], encoding: .ascii) ?? "").hasPrefix("GIF8") { return true }
+        if b.count >= 2 && b[0] == 0x42 && b[1] == 0x4D { return true }              // BMP
+        if b.count >= 4 && String(bytes: b[0..<4], encoding: .ascii) == "RIFF" { return true }
+        if b.count >= 2 && b[0] == 0xFF && (b[1] == 0xD8 || b[1] == 0xE0) { return true }
+        return false
+    }
+
+    func mime(of data: Data) -> String {
+        let b = [UInt8](data.prefix(4))
+        if b.count >= 1 && b[0] == 0xFF { return "image/jpeg" }
+        if b.count >= 4 && b[0] == 0x89 && b[1] == 0x50 { return "image/png" }
+        if b.count >= 3 && b[0] == 0x47 && b[1] == 0x49 { return "image/gif" }
+        if b.count >= 4 && b[0] == 0x52 && b[1] == 0x49 { return "image/webp" }
+        return "image/jpeg"
+    }
+
+    // MARK: - 工具
+
+    private func sendSync(_ req: URLRequest, wait: Double) -> Data? {
+        let sem = DispatchSemaphore(value: 0)
+        var result: Data?
+        let task = session.dataTask(with: req) { data, _, _ in
+            result = data
+            sem.signal()
+        }
+        task.resume()
+        if sem.wait(timeout: .now() + wait) == .timedOut {
+            task.cancel()
+            return nil
+        }
+        return result
+    }
+}
