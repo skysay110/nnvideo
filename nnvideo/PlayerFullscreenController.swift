@@ -1,9 +1,11 @@
 import UIKit
 
 /// 方向策略：平时跟着手机走；全屏播放时锁横屏，退出后放开
+/// 用 UIWindowScene.requestGeometryUpdate 主动请求转屏，系统方向锁定也照样能转（视频 App 都是这么做的）
 enum AppOrientation {
 
     static var forced: UIInterfaceOrientationMask?
+    private static var token = 0
 
     static var current: UIInterfaceOrientationMask { forced ?? .allButUpsideDown }
 
@@ -14,24 +16,32 @@ enum AppOrientation {
 
     static func lock(_ mask: UIInterfaceOrientationMask) {
         forced = mask
-        guard let scene = activeScene else { return }
+        token += 1
+        let myToken = token
+        guard let scene = activeScene else {
+            Log.write("rotate: no window scene")
+            return
+        }
         for w in scene.windows {
             if let root = w.rootViewController { refreshStack(root) }
         }
-        // 放到下一帧：先让 setNeedsUpdate 生效，系统的几何请求才会被接受
-        DispatchQueue.main.async {
-            let target = concrete(mask)
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { err in
-                Log.write("rotate request failed: \(err)")
-                legacyRotate(target, scene: scene)
+        let target = concrete(mask)
+        // 请求可能被“正在转场”挡掉，隔一会儿重试几次
+        for i in 0..<3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 + Double(i) * 0.32) {
+                guard myToken == token else { return }
+                if matches(scene, target) { return }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { err in
+                    Log.write("rotate req #\(i) failed: \(err)")
+                }
             }
-            // 0.5 秒后还没转过去就兜底强转（这条在真机上最稳）
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                let now = scene.effectiveGeometry.interfaceOrientation
-                if now.isPortrait == target.contains(.portrait) { return }
-                Log.write("rotate fallback from \(now.rawValue)")
-                legacyRotate(target, scene: scene)
-            }
+        }
+        // 最后还没转过去，再补一次经典方式
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            guard myToken == token else { return }
+            guard !matches(scene, target) else { return }
+            Log.write("rotate legacy fallback")
+            legacyRotate(target, scene: scene)
         }
     }
 
@@ -43,7 +53,13 @@ enum AppOrientation {
         return .portrait
     }
 
-    /// 兜底：直接改设备方向再请求一次旋转
+    private static func matches(_ scene: UIWindowScene, _ mask: UIInterfaceOrientationMask) -> Bool {
+        let now = scene.effectiveGeometry.interfaceOrientation
+        if mask.contains(.landscape) { return !now.isPortrait }
+        return now.isPortrait
+    }
+
+    /// 兜底：直接改设备方向再请系统重算一次
     private static func legacyRotate(_ mask: UIInterfaceOrientationMask, scene: UIWindowScene) {
         let target: UIInterfaceOrientation
         if mask.contains(.landscape) {
@@ -201,8 +217,8 @@ final class PlayerFullscreenController: UIViewController {
         AppOrientation.lock(.landscape)
         controlsReady = true
         updateCloseAlpha(player.controlsVisibleForHost)
-        // 方向锁开着时系统不会真转屏，0.8 秒后自查，没转就整屏旋转兜底
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        // 万一系统怎么都不转（极少数机型），1.7 秒后自查，没转就整屏旋转兜底
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in
             guard let self = self else { return }
             if self.isStillPortrait() { self.enterManualLandscape() }
         }
