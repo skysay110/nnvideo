@@ -100,8 +100,8 @@ final class RootTabController: UIViewController {
         guard index != current, navs.indices.contains(index) else { return }
 
         // 切换内容（淡入，避免硬切）
-        let from = navs[current].view
-        let to = navs[index].view
+        let from: UIView = navs[current].view
+        let to: UIView = navs[index].view
         to.isHidden = false
         to.alpha = 0
         from.alpha = 1
