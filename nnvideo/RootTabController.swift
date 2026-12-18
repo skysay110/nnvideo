@@ -12,6 +12,7 @@ final class RootTabController: UIViewController {
     private var activeCenter: NSLayoutConstraint?
     private var current = 0
     private var preview = 0
+    private var capsuleIndex = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -164,6 +165,7 @@ final class RootTabController: UIViewController {
         preview = idx
         items.forEach { $0.isSelected = ($0.tag == idx) }
         moveCapsule(to: idx, animated: true)
+        if items.indices.contains(idx) { items[idx].bounceIcon() }
 
         guard idx != current, navs.indices.contains(idx) else {
             // 再点一次当前 Tab：有二级页面就回根页，否则列表回到顶部
@@ -199,6 +201,10 @@ final class RootTabController: UIViewController {
         activeCenter?.isActive = false
         target.isActive = true
         activeCenter = target
+
+        // 像时钟 App 那样：移动时沿方向先拉长一点，再收回来
+        capsule.stretch(index >= capsuleIndex ? 1 : -1)
+        capsuleIndex = index
 
         guard animated else {
             tabGlass.content.layoutIfNeeded()
@@ -303,6 +309,35 @@ private final class TabCapsule: UIView {
             self.transform = on ? CGAffineTransform(scaleX: 1.06, y: 1.10) : .identity
         }
     }
+
+    /// 液态拉伸：沿移动方向拉长再收拢（时钟 App 那种果冻感）
+    /// 用 additive 动画叠加，不会和按下时的缩放冲突
+    func stretch(_ dir: CGFloat) {
+        let x = CABasicAnimation(keyPath: "transform.scale.x")
+        x.isAdditive = true
+        x.values = [0, 0.18, 0]
+        x.keyTimes = [0, 0.42, 1]
+        x.duration = 0.38
+        x.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        let y = CABasicAnimation(keyPath: "transform.scale.y")
+        y.isAdditive = true
+        y.values = [0, -0.07, 0]
+        y.keyTimes = [0, 0.42, 1]
+        y.duration = 0.38
+        y.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        let shift = CABasicAnimation(keyPath: "transform.translation.x")
+        shift.isAdditive = true
+        shift.fromValue = -7 * dir
+        shift.toValue = 0
+        shift.duration = 0.34
+        shift.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+        layer.add(x, forKey: "liquidStretchX")
+        layer.add(y, forKey: "liquidStretchY")
+        layer.add(shift, forKey: "liquidShift")
+    }
 }
 
 /// 底部一个 Tab：图标 + 文字（单纯显示，触摸由整条 TabBar 统一处理）
@@ -356,6 +391,19 @@ private final class TabItem: UIControl {
             icon.tintColor = UIColor(white: 1, alpha: 0.52)
             label.textColor = UIColor(white: 1, alpha: 0.52)
             label.font = Theme.font(10, .medium)
+        }
+    }
+
+    /// 选中瞬间图标弹一下
+    func bounceIcon() {
+        UIView.animate(withDuration: 0.12) {
+            self.icon.transform = CGAffineTransform(scaleX: 1.2, y: 1.2)
+        } completion: { _ in
+            UIView.animate(withDuration: 0.36, delay: 0,
+                           usingSpringWithDamping: 0.5, initialSpringVelocity: 0.7,
+                           options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.icon.transform = .identity
+            }
         }
     }
 }
