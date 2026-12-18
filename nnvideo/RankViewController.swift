@@ -298,7 +298,7 @@ extension RankViewController: UIScrollViewDelegate {
             ensurePage(idx)?.start()
             if catBar.selectedIndex != idx {
                 typeIndex = idx
-                catBar.select(idx)
+                catBar.select(idx, animated: false)
             }
         }
     }

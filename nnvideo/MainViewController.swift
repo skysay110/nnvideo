@@ -270,7 +270,7 @@ extension MainViewController: UIScrollViewDelegate {
             // 滑到哪个分类，分类条就跟到哪个
             if catBar.selectedIndex != idx {
                 typeIndex = idx
-                catBar.select(idx)
+                catBar.select(idx, animated: false)
                 (pages[idx] as? HomePageView)?.start()
             }
         }

@@ -83,10 +83,10 @@ final class TextTabBar: UIView {
         paint(animated: false)
     }
 
-    func select(_ index: Int) {
+    func select(_ index: Int, animated: Bool = true) {
         guard index >= 0, index < labels.count else { return }
         selectedIndex = index
-        paint(animated: true)
+        paint(animated: animated)
     }
 
     @objc private func tapLabel(_ g: UITapGestureRecognizer) {
@@ -128,14 +128,16 @@ final class TextTabBar: UIView {
                 return
             }
             let maxX = max(0, contentW - visW)
-            var x = self.scroll.contentOffset.x
-            if r.minX < 44 {
-                x = r.minX - 44
-            } else if r.maxX > visW - 44 {
-                x = r.maxX - visW + 44
+            // 让选中的分类正好落在中间；最前和最后贴边就行
+            let x = min(max(0, r.midX - visW / 2), maxX)
+            guard abs(x - self.scroll.contentOffset.x) > 0.5 else { return }
+            if animated {
+                UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.scroll.contentOffset = CGPoint(x: x, y: 0)
+                }
+            } else {
+                self.scroll.setContentOffset(CGPoint(x: x, y: 0), animated: false)
             }
-            x = min(max(0, x), maxX)
-            self.scroll.setContentOffset(CGPoint(x: x, y: 0), animated: false)
         }
         if animated {
             UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.86,
