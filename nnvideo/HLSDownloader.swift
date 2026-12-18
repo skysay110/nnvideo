@@ -28,12 +28,14 @@ final class HLSDownloader {
 
     private let userAgent: String
     private let referer: String
+    private let cookie: String
     private let session: URLSession
     private var keyCache: [String: Data] = [:]
 
-    init(userAgent: String, referer: String) {
+    init(userAgent: String, referer: String, cookie: String = "") {
         self.userAgent = userAgent
         self.referer = referer
+        self.cookie = cookie
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
         cfg.timeoutIntervalForResource = 30
@@ -77,6 +79,7 @@ final class HLSDownloader {
     private func loadText(_ url: URL, completion: @escaping (Result<String, Error>) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 20)
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
         session.dataTask(with: req) { data, resp, err in
             if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -242,6 +245,7 @@ final class HLSDownloader {
         }
         var req = URLRequest(url: key.uri, timeoutInterval: 15)
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
         session.dataTask(with: req) { [weak self] data, resp, err in
             guard let self = self else { return }
@@ -297,6 +301,7 @@ final class HLSDownloader {
 
                 var req = URLRequest(url: seg.url, timeoutInterval: 20)
                 if !self.userAgent.isEmpty { req.setValue(self.userAgent, forHTTPHeaderField: "User-Agent") }
+                if !self.cookie.isEmpty { req.setValue(self.cookie, forHTTPHeaderField: "Cookie") }
                 if !self.referer.isEmpty { req.setValue(self.referer, forHTTPHeaderField: "Referer") }
                 let sem = DispatchSemaphore(value: 0)
                 var payload: Data?

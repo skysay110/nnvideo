@@ -15,6 +15,18 @@ final class PlayResolver {
             return
         }
 
+        // 缓存线路（newxc 等）：标识形如 178389@1，走 src24 换真实地址
+        if Src24.shared.tokenLike(raw) {
+            Src24.shared.resolve(token: raw) { link, err in
+                if let link = link, let u = URL(string: link) {
+                    completion(u, "缓存线路")
+                } else {
+                    completion(nil, err ?? "缓存线路不可用")
+                }
+            }
+            return
+        }
+
         loadConfig { [weak self] cfg in
             guard let self = self else { return }
             var plan: [(String, String, String)] = []   // 名称 / 地址 / UA
@@ -165,6 +177,7 @@ final class PlayResolver {
     func usable(playerId: String, epUrl: String, completion: @escaping (Bool) -> Void) {
         let raw = epUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if PlayResolver.isDirect(raw) { completion(true); return }
+        if Src24.shared.tokenLike(raw) { completion(true); return }
         if raw.hasSuffix("_51cg") { completion(true); return }
         loadConfig { [weak self] cfg in
             guard let self = self else { completion(false); return }
@@ -182,6 +195,16 @@ final class PlayResolver {
     func probe(url: URL, completion: @escaping (Bool) -> Void) {
         let s = url.absoluteString.lowercased()
         guard s.contains(".m3u8") else { completion(true); return }
+        let extra = Src24.shared.headers(for: url)
+        if !extra.isEmpty {
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            for (k, v) in extra { req.setValue(v, forHTTPHeaderField: k) }
+            URLSession.shared.dataTask(with: req) { data, _, _ in
+                let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                completion(text.contains("#EXTM3U"))
+            }.resume()
+            return
+        }
         API.shared.getText(s, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
                            timeout: 6) { text in
             completion((text ?? "").contains("#EXTM3U"))

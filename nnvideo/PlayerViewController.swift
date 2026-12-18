@@ -625,7 +625,15 @@ final class PlayerViewController: UIViewController {
     }
 
     private func startPlayback(url: URL) {
-        let item = AVPlayerItem(url: url)
+        let extraHeaders = Src24.shared.headers(for: url)
+        let asset: AVURLAsset
+        if extraHeaders.isEmpty {
+            asset = AVURLAsset(url: url)
+        } else {
+            // AVURLAssetHTTPHeaderFieldsKey 必须用字符串字面量，Swift 里没有对应常量
+            asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": extraHeaders])
+        }
+        let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 5
         statusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] item, _ in
             guard let self = self else { return }

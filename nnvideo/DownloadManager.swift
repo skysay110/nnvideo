@@ -224,7 +224,10 @@ final class DownloadManager: NSObject {
         let dir = DownloadManager.storageDir.appendingPathComponent("hls-\(abs(id.hashValue))", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         let referer = "\(url.scheme ?? "https")://\(url.host ?? "")/"
-        let downloader = HLSDownloader(userAgent: DownloadManager.browserUA, referer: referer)
+        let extra = Src24.shared.headers(for: url)
+        let ua = extra["User-Agent"] ?? DownloadManager.browserUA
+        let cookie = extra["Cookie"] ?? ""
+        let downloader = HLSDownloader(userAgent: ua, referer: referer, cookie: cookie)
         activeHLS = downloader
         if let i = tasks.firstIndex(where: { $0.id == id }) {
             tasks[i].playURL = url.absoluteString
