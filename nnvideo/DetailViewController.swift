@@ -149,7 +149,8 @@ final class DetailViewController: UIViewController {
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 14),
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -50)
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -50),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
         ])
 
         view.addSubview(backButton)
@@ -267,6 +268,14 @@ final class DetailViewController: UIViewController {
 
         let pic = API.text(d["vod_pic"])
         currentPic = pic.isEmpty ? fallbackPic : pic
+
+        // 关键：解析播放线路（之前这段丢失，导致永远提示「无可用播放源」）
+        sources = DetailViewController.parseSources(d)
+        sourceIndex = 0
+        if let rec = HistoryStore.shared.record(vodId),
+           let idx = sources.firstIndex(where: { $0.playerId == rec.playerId }) {
+            sourceIndex = idx
+        }
         if !currentPic.isEmpty {
             ImageStore.shared.image(for: currentPic) { [weak self] img in
                 self?.heroImage.image = img
