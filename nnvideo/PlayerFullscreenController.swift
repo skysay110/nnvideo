@@ -5,6 +5,8 @@ import UIKit
 enum AppOrientation {
 
     static var forced: UIInterfaceOrientationMask?
+    /// 转屏过程显示到屏幕上的调试信息（定位完可删）
+    static var reporter: ((String) -> Void)?
     private static var token = 0
 
     static var current: UIInterfaceOrientationMask { forced ?? .portrait }
@@ -19,20 +21,21 @@ enum AppOrientation {
         token += 1
         let myToken = token
         guard let scene = activeScene else {
-            Log.write("rotate: no window scene")
+            report("转屏失败：拿不到 window scene")
             return
         }
         for w in scene.windows {
             if let root = w.rootViewController { refreshStack(root) }
         }
         let target = concrete(mask)
+        report("请求\(mask.contains(.landscape) ? "横屏" : "竖屏") · 当前\(scene.effectiveGeometry.interfaceOrientation.isPortrait ? "竖" : "横")")
         // 请求可能被“正在转场”挡掉，隔一会儿重试几次
         for i in 0..<3 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 + Double(i) * 0.32) {
                 guard myToken == token else { return }
                 if matches(scene, target) { return }
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { err in
-                    Log.write("rotate req #\(i) failed: \(err)")
+                    report("请求\(i)被拒：\(err.localizedDescription)")
                 }
             }
         }
@@ -40,9 +43,14 @@ enum AppOrientation {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             guard myToken == token else { return }
             guard !matches(scene, target) else { return }
-            Log.write("rotate legacy fallback")
+            report("系统没转，改用兜底")
             legacyRotate(target, scene: scene)
         }
+    }
+
+    private static func report(_ text: String) {
+        Log.write(text)
+        reporter?(text)
     }
 
     /// 把掩码收成系统能接受的具体方向（请求里给单个方向最可靠）
@@ -90,6 +98,7 @@ final class PlayerFullscreenController: UIViewController {
     private let stage = UIView()
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
+    private let debugLabel = UILabel()
     private var playerCons: [NSLayoutConstraint] = []
     /// 转场结束后才允许显示关闭按钮
     private var controlsReady = false
@@ -103,7 +112,7 @@ final class PlayerFullscreenController: UIViewController {
     init(player: PlayerViewController) {
         self.player = player
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .overFullScreen
+        modalPresentationStyle = .fullScreen
         modalPresentationCapturesStatusBarAppearance = true
     }
 
@@ -151,6 +160,15 @@ final class PlayerFullscreenController: UIViewController {
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
         stage.addSubview(closeBtn)
 
+        debugLabel.font = Theme.font(9)
+        debugLabel.textColor = UIColor(white: 1, alpha: 0.55)
+        debugLabel.numberOfLines = 3
+        debugLabel.translatesAutoresizingMaskIntoConstraints = false
+        stage.addSubview(debugLabel)
+        AppOrientation.reporter = { [weak self] text in
+            self?.debugLabel.text = text
+        }
+
         hint.text = "点左上角返回退出全屏"
         hint.font = Theme.font(10.5)
         hint.textColor = UIColor(white: 1, alpha: 0.45)
@@ -165,7 +183,11 @@ final class PlayerFullscreenController: UIViewController {
             closeBtn.heightAnchor.constraint(equalToConstant: 38),
 
             hint.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
-            hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4)
+            hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4),
+
+            debugLabel.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 16),
+            debugLabel.bottomAnchor.constraint(equalTo: stage.bottomAnchor, constant: -14),
+            debugLabel.trailingAnchor.constraint(lessThanOrEqualTo: stage.trailingAnchor, constant: -16)
         ])
     }
 
