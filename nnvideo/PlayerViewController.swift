@@ -796,7 +796,8 @@ final class PlayerViewController: UIViewController {
 
     @objc private func singleTap() {
         if controlsVisible {
-            hideControls()
+            // 已经显示了就不隐藏，只把自动隐藏的倒计时重新计
+            scheduleHide()
         } else {
             showControls()
         }
@@ -810,10 +811,11 @@ final class PlayerViewController: UIViewController {
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
         switch g.state {
         case .began:
-            guard !holdingSpeed else { return }
+            // 正在滑进度的时候不要触发倍速
+            guard !holdingSpeed, !isSeeking, panMode == 0 else { return }
             holdingSpeed = true
-            player.rate = 3.0
-            hudShow("长按中 · 3.0× 倍速")
+            player.rate = 2.0
+            hudShow("长按中 · 2.0× 倍速")
         case .ended, .cancelled, .failed:
             guard holdingSpeed else { return }
             holdingSpeed = false
@@ -831,11 +833,18 @@ final class PlayerViewController: UIViewController {
         let p = g.translation(in: view)
         switch g.state {
         case .began:
+            // 开始滑动就退出长按倍速，滑动和倍速不叠加
+            if holdingSpeed {
+                holdingSpeed = false
+                player.rate = speeds[speedIndex]
+                hideHud()
+            }
             // 只有横向滑动有效：左右滑进度。竖向不再调亮度/音量
             if abs(p.x) > abs(p.y) {
                 panMode = 1
                 seekStartTime = player.currentTime().seconds
                 isSeeking = true
+                hideTimer?.invalidate()
             } else {
                 panMode = 0
             }
@@ -846,6 +855,8 @@ final class PlayerViewController: UIViewController {
                     let delta = Double(p.x / max(1, view.bounds.width)) * d * 0.6
                     let target = min(d, max(0, seekStartTime + delta))
                     currentLabel.text = Theme.duration(target)
+                    // 进度条跟着一起走
+                    slider.value = Float(min(1, max(0, target / d)))
                     hudShow("\(Theme.duration(target)) / \(Theme.duration(d))")
                 }
             }

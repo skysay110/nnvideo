@@ -112,9 +112,6 @@ final class PlayerFullscreenController: UIViewController {
     private let stage = UIView()
     private let closeBtn = UIButton(type: .system)
     private let hint = UILabel()
-    private let debugLabel = UILabel()
-    private var lastReport = ""
-    private var debugTimer: Timer?
     private var playerCons: [NSLayoutConstraint] = []
     /// 转场结束后才允许显示关闭按钮
     private var controlsReady = false
@@ -182,18 +179,6 @@ final class PlayerFullscreenController: UIViewController {
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
         stage.addSubview(closeBtn)
 
-        debugLabel.font = Theme.font(9)
-        debugLabel.textColor = UIColor(white: 1, alpha: 0.55)
-        debugLabel.numberOfLines = 3
-        debugLabel.translatesAutoresizingMaskIntoConstraints = false
-        stage.addSubview(debugLabel)
-        AppOrientation.reporter = { [weak self] text in
-            self?.lastReport = text
-            self?.refreshDebug()
-        }
-        debugTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            self?.refreshDebug()
-        }
 
         hint.text = "点左上角返回退出全屏"
         hint.font = Theme.font(10.5)
@@ -209,23 +194,8 @@ final class PlayerFullscreenController: UIViewController {
             closeBtn.heightAnchor.constraint(equalToConstant: 38),
 
             hint.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
-            hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4),
-
-            debugLabel.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 16),
-            debugLabel.bottomAnchor.constraint(equalTo: stage.bottomAnchor, constant: -14),
-            debugLabel.trailingAnchor.constraint(lessThanOrEqualTo: stage.trailingAnchor, constant: -16)
+            hint.topAnchor.constraint(equalTo: closeBtn.bottomAnchor, constant: 4)
         ])
-    }
-
-    private func refreshDebug() {
-        var text = "界面 \(Int(view.bounds.width))x\(Int(view.bounds.height))"
-        if let o = view.window?.windowScene?.effectiveGeometry.interfaceOrientation {
-            text += " · 场景\(o.isPortrait ? "竖" : "横")"
-        } else {
-            text += " · 无场景"
-        }
-        if !lastReport.isEmpty { text += "\n" + lastReport }
-        debugLabel.text = text
     }
 
     // MARK: 放大进入
@@ -427,7 +397,6 @@ final class PlayerFullscreenController: UIViewController {
             self.view.backgroundColor = .clear
             self.closeBtn.alpha = 0
             self.hint.alpha = 0
-            self.debugLabel.alpha = 0
         } completion: { _ in
             done()
         }
