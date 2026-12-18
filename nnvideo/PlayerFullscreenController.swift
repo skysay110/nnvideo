@@ -1,7 +1,8 @@
 import UIKit
 
-/// 方向策略：平时跟着手机走；全屏播放时锁横屏，退出后放开
-/// 用 UIWindowScene.requestGeometryUpdate 主动请求转屏，系统方向锁定也照样能转（视频 App 都是这么做的）
+/// 方向策略（照你发的 OrientationVC + OrientationHost 的思路，改成 UIKit 版）：
+/// 核心不是“命令系统转”，而是改“当前页面允许哪些方向”，再让 UIKit 重读一次；
+/// 当前方向一旦不在允许列表里，系统就会真的把界面转过去。请求接口只作为第二步补刀。
 enum AppOrientation {
 
     static var forced: UIInterfaceOrientationMask?
@@ -24,14 +25,15 @@ enum AppOrientation {
             report("转屏失败：拿不到 window scene")
             return
         }
-        for w in scene.windows {
-            if let root = w.rootViewController { refreshStack(root) }
-        }
         let target = concrete(mask)
-        report("请求\(mask.contains(.landscape) ? "横屏" : "竖屏") · 当前\(scene.effectiveGeometry.interfaceOrientation.isPortrait ? "竖" : "横")")
-        // 请求可能被“正在转场”挡掉，隔一会儿重试几次
+        report("请求\(mask.contains(.landscape) ? "横屏" : "竖屏") · 当前\(nowText(scene))")
+
+        // 第 1 步：把所有页面允许的方向改成目标方向，并请系统重新读
+        announce(scene)
+
+        // 第 2 步：正式请求（iOS16 起唯一的转屏入口），转场期会被挡，重试三次
         for i in 0..<3 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 + Double(i) * 0.32) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 + Double(i) * 0.3) {
                 guard myToken == token else { return }
                 if matches(scene, target) { return }
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { err in
@@ -39,12 +41,29 @@ enum AppOrientation {
                 }
             }
         }
-        // 最后还没转过去，再补一次经典方式
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+
+        // 第 3 步：1.3 秒还没转过去，重新申报一遍允许方向，再请求一次
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
             guard myToken == token else { return }
             guard !matches(scene, target) else { return }
-            report("系统没转，改用兜底")
-            legacyRotate(target, scene: scene)
+            report("系统没转，重新申报方向再请求")
+            announce(scene)
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { err in
+                report("补一次仍失败：\(err.localizedDescription)")
+            }
+        }
+    }
+
+    /// 让每一层页面重新上报 supportedInterfaceOrientations，并叫系统按新的允许方向重算
+    private static func announce(_ scene: UIWindowScene) {
+        for w in scene.windows {
+            if let root = w.rootViewController { refreshStack(root) }
+        }
+        DispatchQueue.main.async {
+            for w in scene.windows {
+                if let root = w.rootViewController { refreshStack(root) }
+            }
+            UIViewController.attemptRotationToDeviceOrientation()
         }
     }
 
@@ -53,29 +72,28 @@ enum AppOrientation {
         reporter?(text)
     }
 
-    /// 把掩码收成系统能接受的具体方向（请求里给单个方向最可靠）
+    private static func nowText(_ scene: UIWindowScene) -> String {
+        return isLandscapeNow(scene) ? "横" : "竖"
+    }
+
+    /// 把掩码收成系统能接受的具体方向
     private static func concrete(_ mask: UIInterfaceOrientationMask) -> UIInterfaceOrientationMask {
         if mask.contains(.landscape) { return .landscape }
         return .portrait
     }
 
-    private static func matches(_ scene: UIWindowScene, _ mask: UIInterfaceOrientationMask) -> Bool {
-        let now = scene.effectiveGeometry.interfaceOrientation
-        if mask.contains(.landscape) { return !now.isPortrait }
-        return now.isPortrait
+    /// 只看真实窗口宽高：场景上报的方向会和实际画面不一致，不能信它
+    private static func isLandscapeNow(_ scene: UIWindowScene) -> Bool {
+        let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first
+        let w = win?.bounds.width ?? 0
+        let h = win?.bounds.height ?? 0
+        guard w > 0, h > 0 else { return false }
+        return w > h
     }
 
-    /// 兜底：把所有页面的方向重新报一遍，再正式请求一次（UIDevice 改方向在 iOS16 已失效，不用）
-    private static func legacyRotate(_ mask: UIInterfaceOrientationMask, scene: UIWindowScene) {
-        for w in scene.windows {
-            if let root = w.rootViewController { refreshStack(root) }
-        }
-        UIViewController.attemptRotationToDeviceOrientation()
-        DispatchQueue.main.async {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { err in
-                report("补一次仍失败：\(err.localizedDescription)")
-            }
-        }
+    private static func matches(_ scene: UIWindowScene, _ mask: UIInterfaceOrientationMask) -> Bool {
+        if mask.contains(.landscape) { return isLandscapeNow(scene) }
+        return !isLandscapeNow(scene)
     }
 }
 
