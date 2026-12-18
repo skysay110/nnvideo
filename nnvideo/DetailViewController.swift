@@ -47,6 +47,7 @@ final class DetailViewController: UIViewController {
     private let playerBox = UIView()
     private var inlinePlayer: PlayerViewController?
     private var playerHeightC: NSLayoutConstraint?
+    private var playerCons: [NSLayoutConstraint] = []
     private var playerVisible = false
     private var didAutoPlay = false
 
@@ -613,15 +614,20 @@ final class DetailViewController: UIViewController {
     private func attachInline(_ p: PlayerViewController) {
         p.mode = .inline
         p.isTransitioning = true
-        addChild(p)
+        p.view.removeFromSuperview()
+        if p.parent == nil {
+            addChild(p)
+        }
         playerBox.addSubview(p.view)
         p.view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
+        NSLayoutConstraint.deactivate(playerCons)
+        playerCons = [
             p.view.topAnchor.constraint(equalTo: playerBox.topAnchor),
             p.view.leadingAnchor.constraint(equalTo: playerBox.leadingAnchor),
             p.view.trailingAnchor.constraint(equalTo: playerBox.trailingAnchor),
             p.view.bottomAnchor.constraint(equalTo: playerBox.bottomAnchor)
-        ])
+        ]
+        NSLayoutConstraint.activate(playerCons)
         p.didMove(toParent: self)
         p.applyMode()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { p.isTransitioning = false }
@@ -629,9 +635,14 @@ final class DetailViewController: UIViewController {
 
     private func detachInline(_ p: PlayerViewController) {
         p.isTransitioning = true
-        p.willMove(toParent: nil)
+        // 关键：把贴在播放器容器上的约束一起解掉，否则重新呈现时视图会被拉回左上角
+        NSLayoutConstraint.deactivate(playerCons)
+        playerCons = []
         p.view.removeFromSuperview()
-        p.removeFromParent()
+        if p.parent === self {
+            p.willMove(toParent: nil)
+            p.removeFromParent()
+        }
     }
 
     private func showPlayerBox(_ show: Bool) {
@@ -668,6 +679,7 @@ final class DetailViewController: UIViewController {
         }
         detachInline(p)
         p.mode = .fullscreen
+        p.applyMode()
         p.modalPresentationStyle = .fullScreen
         p.modalTransitionStyle = .crossDissolve
         present(p, animated: true) {

@@ -36,8 +36,12 @@ final class PlayerViewController: UIViewController {
 
     // MARK: 控件
 
-    private let topGlass = GlassView(tone: .dark, radius: 24)
-    private let bottomGlass = GlassView(tone: .dark, radius: 26)
+    private let topBar = UIView()
+    private let bottomBar = UIView()
+    private let topShade = CAGradientLayer()
+    private let bottomShade = CAGradientLayer()
+    private let sideStack = UIStackView()
+    private let fsButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -107,27 +111,23 @@ final class PlayerViewController: UIViewController {
     /// 点右下角全屏按钮（详情页负责切换形态）
     var onToggleFullscreen: ((PlayerViewController) -> Void)?
 
-    /// 依据当前形态刷新顶部按钮的图标语义与紧凑度
+    /// 依据当前形态刷新按钮语义与紧凑度
     func applyMode() {
         let inline = (mode == .inline)
         closeButton.setImage(UIImage(systemName: inline ? "chevron.down" : "xmark"), for: .normal)
-        if onToggleFullscreen != nil {
-            moreButton.setImage(UIImage(systemName: inline ? "arrow.up.left.and.arrow.down.right"
-                                                         : "arrow.down.right.and.arrow.up.left"),
-                                for: .normal)
-        }
+        fsButton.setImage(UIImage(systemName: inline ? "arrow.up.left.and.arrow.down.right"
+                                                    : "arrow.down.right.and.arrow.up.left"),
+                          for: .normal)
 
         // 内嵌时紧凑排版，把高度尽量留给画面
-        topHeightC?.constant = inline ? 44 : 54
-        bottomHeightC?.constant = inline ? 78 : 112
+        topHeightC?.constant = inline ? 44 : 56
+        bottomHeightC?.constant = inline ? 74 : 92
         topRawC?.isActive = inline
         topSafeC?.isActive = !inline
         bigPlayW?.constant = inline ? 52 : 76
         bigPlayH?.constant = inline ? 52 : 76
         subtitleLabel.isHidden = inline
-        speedButton.isHidden = inline
-        episodeButton.isHidden = inline
-        danmakuShortcut?.isHidden = inline
+        sideStack.isHidden = inline
         setNeedsStatusBarAppearanceUpdate()
 
         guard isViewLoaded else { return }
@@ -159,6 +159,8 @@ final class PlayerViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        topShade.frame = topBar.bounds
+        bottomShade.frame = bottomBar.bounds
         let top = mode == .inline ? 52 : view.safeAreaInsets.top + 62
         overlay.setTopInset(top)
     }
@@ -268,157 +270,197 @@ final class PlayerViewController: UIViewController {
     }
 
     private func buildTopBar() {
-        topGlass.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topGlass)
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topBar)
 
-        closeButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        topShade.colors = [UIColor(white: 0, alpha: 0.78).cgColor, UIColor(white: 0, alpha: 0).cgColor]
+        topShade.locations = [0, 1]
+        topBar.layer.addSublayer(topShade)
+
+        closeButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
         closeButton.tintColor = .white
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
-        topGlass.content.addSubview(closeButton)
+        topBar.addSubview(closeButton)
 
         titleLabel.text = session.vodName
         titleLabel.font = Theme.font(14, .semibold)
         titleLabel.textColor = .white
         titleLabel.numberOfLines = 1
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        topGlass.content.addSubview(titleLabel)
+        topBar.addSubview(titleLabel)
 
         subtitleLabel.text = session.episodeName
         subtitleLabel.font = Theme.font(10.5)
-        subtitleLabel.textColor = UIColor(white: 1, alpha: 0.55)
+        subtitleLabel.textColor = UIColor(white: 1, alpha: 0.62)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        topGlass.content.addSubview(subtitleLabel)
-
-        danmakuToggle.setImage(UIImage(systemName: "text.bubble.fill"), for: .normal)
-        danmakuToggle.tintColor = .white
-        danmakuToggle.translatesAutoresizingMaskIntoConstraints = false
-        danmakuToggle.addTarget(self, action: #selector(toggleDanmaku), for: .touchUpInside)
-        topGlass.content.addSubview(danmakuToggle)
+        topBar.addSubview(subtitleLabel)
 
         moreButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         moreButton.tintColor = .white
         moreButton.translatesAutoresizingMaskIntoConstraints = false
         moreButton.addTarget(self, action: #selector(moreTap), for: .touchUpInside)
-        topGlass.content.addSubview(moreButton)
+        topBar.addSubview(moreButton)
 
         NSLayoutConstraint.activate([
-            topGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            topGlass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-
-            closeButton.leadingAnchor.constraint(equalTo: topGlass.content.leadingAnchor, constant: 8),
-            closeButton.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
+            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 10),
+            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 36),
             closeButton.heightAnchor.constraint(equalToConstant: 36),
 
-            titleLabel.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 8),
-            titleLabel.topAnchor.constraint(equalTo: topGlass.content.topAnchor, constant: 10),
-            titleLabel.trailingAnchor.constraint(equalTo: danmakuToggle.leadingAnchor, constant: -10),
+            titleLabel.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 4),
+            titleLabel.topAnchor.constraint(equalTo: topBar.topAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -8),
 
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 0),
+            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -8),
 
-            danmakuToggle.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -4),
-            danmakuToggle.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
-            danmakuToggle.widthAnchor.constraint(equalToConstant: 36),
-            danmakuToggle.heightAnchor.constraint(equalToConstant: 36),
-
-            moreButton.trailingAnchor.constraint(equalTo: topGlass.content.trailingAnchor, constant: -8),
-            moreButton.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 36),
-            moreButton.heightAnchor.constraint(equalToConstant: 36)
+            moreButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -10),
+            moreButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            moreButton.widthAnchor.constraint(equalToConstant: 34),
+            moreButton.heightAnchor.constraint(equalToConstant: 34)
         ])
 
-        // 内嵌时贴住容器顶部（不吃详情页的状态栏安全区）
-        topHeightC = topGlass.heightAnchor.constraint(equalToConstant: 54)
+        topHeightC = topBar.heightAnchor.constraint(equalToConstant: 54)
         topHeightC?.isActive = true
-        topSafeC = topGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6)
-        topRawC = topGlass.topAnchor.constraint(equalTo: view.topAnchor, constant: 6)
+        // 内嵌时贴住容器顶部（不吃详情页的状态栏安全区）
+        topSafeC = topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
+        topRawC = topBar.topAnchor.constraint(equalTo: view.topAnchor)
         topSafeC?.isActive = true
     }
 
     private func buildBottomBar() {
-        bottomGlass.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bottomGlass)
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomBar)
+
+        bottomShade.colors = [UIColor(white: 0, alpha: 0).cgColor, UIColor(white: 0, alpha: 0.9).cgColor]
+        bottomShade.locations = [0, 1]
+        bottomBar.layer.addSublayer(bottomShade)
 
         currentLabel.text = "00:00"
         currentLabel.font = Theme.numFont(11)
-        currentLabel.textColor = UIColor(white: 1, alpha: 0.86)
+        currentLabel.textColor = UIColor(white: 1, alpha: 0.9)
         currentLabel.textAlignment = .left
         currentLabel.translatesAutoresizingMaskIntoConstraints = false
-        bottomGlass.content.addSubview(currentLabel)
+        bottomBar.addSubview(currentLabel)
 
         totalLabel.text = "00:00"
         totalLabel.font = Theme.numFont(11)
         totalLabel.textColor = UIColor(white: 1, alpha: 0.55)
         totalLabel.textAlignment = .right
         totalLabel.translatesAutoresizingMaskIntoConstraints = false
-        bottomGlass.content.addSubview(totalLabel)
+        bottomBar.addSubview(totalLabel)
 
         slider.minimumTrackTintColor = Theme.accent
-        slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.20)
+        slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.22)
         slider.setThumbImage(PlayerViewController.thumbImage(), for: .normal)
         slider.translatesAutoresizingMaskIntoConstraints = false
         slider.addTarget(self, action: #selector(sliderTouchDown), for: .touchDown)
         slider.addTarget(self, action: #selector(sliderChanged), for: .valueChanged)
         slider.addTarget(self, action: #selector(sliderTouchUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        bottomGlass.content.addSubview(slider)
+        bottomBar.addSubview(slider)
 
         styleIcon(prevButton, "backward.end.fill")
         styleIcon(playButton, "play.fill")
         styleIcon(nextButton, "forward.end.fill")
-        styleIcon(episodeButton, "list.bullet")
-
         prevButton.addTarget(self, action: #selector(prevTap), for: .touchUpInside)
         playButton.addTarget(self, action: #selector(playTap), for: .touchUpInside)
         nextButton.addTarget(self, action: #selector(nextTap), for: .touchUpInside)
-        episodeButton.addTarget(self, action: #selector(episodeTap), for: .touchUpInside)
+        bottomBar.addSubview(prevButton)
+        bottomBar.addSubview(playButton)
+        bottomBar.addSubview(nextButton)
+
+        // 右下角全屏按钮
+        fsButton.tintColor = .white
+        fsButton.translatesAutoresizingMaskIntoConstraints = false
+        fsButton.addTarget(self, action: #selector(fullscreenTap), for: .touchUpInside)
+        bottomBar.addSubview(fsButton)
+
+        // 右侧竖排功能键（全屏时显示）
+        styleSide(danmakuToggle, icon: "text.bubble.fill")
+        danmakuToggle.addTarget(self, action: #selector(toggleDanmaku), for: .touchUpInside)
 
         speedButton.setTitle("1.0x", for: .normal)
-        speedButton.titleLabel?.font = Theme.numFont(12, .semibold)
-        speedButton.setTitleColor(.white, for: .normal)
-        speedButton.translatesAutoresizingMaskIntoConstraints = false
+        styleSide(speedButton)
         speedButton.addTarget(self, action: #selector(speedTap), for: .touchUpInside)
-        bottomGlass.content.addSubview(speedButton)
 
-        let row = UIStackView(arrangedSubviews: [prevButton, playButton, nextButton,
-                                                 makeDanmakuShortcut(), speedButton, episodeButton])
-        row.axis = .horizontal
-        row.distribution = .equalSpacing
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        bottomGlass.content.addSubview(row)
+        styleSide(episodeButton, icon: "list.bullet")
+        episodeButton.addTarget(self, action: #selector(episodeTap), for: .touchUpInside)
+
+        sideStack.axis = .vertical
+        sideStack.spacing = 12
+        sideStack.alignment = .center
+        sideStack.translatesAutoresizingMaskIntoConstraints = false
+        sideStack.addArrangedSubview(danmakuToggle)
+        sideStack.addArrangedSubview(speedButton)
+        sideStack.addArrangedSubview(episodeButton)
+        view.addSubview(sideStack)
 
         NSLayoutConstraint.activate([
-            bottomGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            bottomGlass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            currentLabel.leadingAnchor.constraint(equalTo: bottomGlass.content.leadingAnchor, constant: 16),
-            currentLabel.topAnchor.constraint(equalTo: bottomGlass.content.topAnchor, constant: 12),
-            currentLabel.widthAnchor.constraint(equalToConstant: 46),
+            currentLabel.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 16),
+            currentLabel.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 10),
+            currentLabel.widthAnchor.constraint(equalToConstant: 44),
 
-            totalLabel.trailingAnchor.constraint(equalTo: bottomGlass.content.trailingAnchor, constant: -16),
+            totalLabel.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -16),
             totalLabel.centerYAnchor.constraint(equalTo: currentLabel.centerYAnchor),
-            totalLabel.widthAnchor.constraint(equalToConstant: 46),
+            totalLabel.widthAnchor.constraint(equalToConstant: 44),
 
-            slider.leadingAnchor.constraint(equalTo: currentLabel.trailingAnchor, constant: 6),
-            slider.trailingAnchor.constraint(equalTo: totalLabel.leadingAnchor, constant: -6),
+            slider.leadingAnchor.constraint(equalTo: currentLabel.trailingAnchor, constant: 8),
+            slider.trailingAnchor.constraint(equalTo: totalLabel.leadingAnchor, constant: -8),
             slider.centerYAnchor.constraint(equalTo: currentLabel.centerYAnchor),
 
-            row.leadingAnchor.constraint(equalTo: bottomGlass.content.leadingAnchor, constant: 22),
-            row.trailingAnchor.constraint(equalTo: bottomGlass.content.trailingAnchor, constant: -22),
-            row.bottomAnchor.constraint(equalTo: bottomGlass.content.bottomAnchor, constant: -12),
-            row.heightAnchor.constraint(equalToConstant: 38)
+            playButton.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 16),
+            playButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor, constant: -12),
+
+            prevButton.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
+            prevButton.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: 18),
+            nextButton.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
+            nextButton.leadingAnchor.constraint(equalTo: prevButton.trailingAnchor, constant: 18),
+
+            fsButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -16),
+            fsButton.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
+            fsButton.widthAnchor.constraint(equalToConstant: 34),
+            fsButton.heightAnchor.constraint(equalToConstant: 34),
+
+            sideStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            sideStack.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -14)
         ])
 
-        let bc = bottomGlass.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+        bottomHeightC = bottomBar.heightAnchor.constraint(equalToConstant: 92)
+        bottomHeightC?.isActive = true
+
+        let bc = bottomBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         bc.isActive = true
         bottomConstraint = bc
+    }
 
-        bottomHeightC = bottomGlass.heightAnchor.constraint(equalToConstant: 112)
-        bottomHeightC?.isActive = true
+    /// 右侧竖排按钮：半透明圆形
+    private func styleSide(_ b: UIButton, icon: String? = nil) {
+        b.backgroundColor = UIColor(white: 0, alpha: 0.34)
+        b.layer.cornerRadius = 20
+        b.layer.cornerCurve = .continuous
+        b.layer.borderWidth = 0.8
+        b.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+        b.tintColor = .white
+        b.setTitleColor(.white, for: .normal)
+        b.titleLabel?.font = Theme.numFont(11, .semibold)
+        if let icon = icon {
+            b.setImage(UIImage(systemName: icon), for: .normal)
+        }
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 40).isActive = true
+    }
+
+    @objc private func fullscreenTap() {
+        onToggleFullscreen?(self)
     }
 
     private func makeDanmakuShortcut() -> UIButton {
@@ -484,7 +526,7 @@ final class PlayerViewController: UIViewController {
             hudLabel.centerYAnchor.constraint(equalTo: hud.content.centerYAnchor)
         ])
 
-        let db = danmakuBar.bottomAnchor.constraint(equalTo: bottomGlass.topAnchor, constant: -6)
+        let db = danmakuBar.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -6)
         db.isActive = true
         danmakuBottom = db
 
@@ -807,8 +849,9 @@ final class PlayerViewController: UIViewController {
     private func showControls() {
         controlsVisible = true
         UIView.animate(withDuration: 0.24) {
-            self.topGlass.alpha = 1
-            self.bottomGlass.alpha = 1
+            self.topBar.alpha = 1
+            self.sideStack.alpha = 1
+            self.bottomBar.alpha = 1
         }
         if player.rate <= 0 {
             bigPlay.alpha = 1
@@ -819,8 +862,9 @@ final class PlayerViewController: UIViewController {
     private func hideControls() {
         controlsVisible = false
         UIView.animate(withDuration: 0.24) {
-            self.topGlass.alpha = 0
-            self.bottomGlass.alpha = 0
+            self.topBar.alpha = 0
+            self.sideStack.alpha = 0
+            self.bottomBar.alpha = 0
             self.bigPlay.alpha = 0
         }
         hideTimer?.invalidate()
@@ -923,10 +967,6 @@ final class PlayerViewController: UIViewController {
     }
 
     @objc private func moreTap() {
-        if let toggle = onToggleFullscreen {
-            toggle(self)
-            return
-        }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
 
         sheet.addAction(UIAlertAction(title: danmakuOn ? "关闭弹幕" : "开启弹幕", style: .default) { [weak self] _ in
@@ -1045,8 +1085,8 @@ extension PlayerViewController: UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         let p = touch.location(in: view)
-        if topGlass.frame.contains(p) { return false }
-        if bottomGlass.frame.contains(p) { return false }
+        if topBar.frame.contains(p) { return false }
+        if bottomBar.frame.contains(p) { return false }
         if danmakuBar.alpha > 0.5 && danmakuBar.frame.contains(p) { return false }
         return true
     }
