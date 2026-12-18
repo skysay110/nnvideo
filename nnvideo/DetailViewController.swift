@@ -32,6 +32,7 @@ final class DetailViewController: UIViewController {
     private var sources: [PlaySource] = []
     private var sourceIndex = 0
     private var didAutoSwitch = false
+    private var didAutoFullscreen = false
     private var selectedEpisode = -1
     private var episodeCollection: UICollectionView?
     private var episodeHeight: NSLayoutConstraint?
@@ -274,6 +275,7 @@ final class DetailViewController: UIViewController {
         sources = DetailViewController.parseSources(d)
         sourceIndex = 0
         didAutoSwitch = false
+        didAutoFullscreen = false
         if let rec = HistoryStore.shared.record(vodId),
            let idx = sources.firstIndex(where: { $0.playerId == rec.playerId }) {
             sourceIndex = idx
@@ -1002,6 +1004,17 @@ final class DetailViewController: UIViewController {
         p.onPlaybackFailed = { [weak self] (_: PlayerViewController) -> Void in
             guard let self = self else { return }
             self.switchToNextSource()
+        }
+        p.onReadyOrientation = { [weak self] (player: PlayerViewController, landscape: Bool) -> Void in
+            guard let self = self else { return }
+            guard landscape, !self.didAutoFullscreen else { return }
+            guard player.mode == .inline, player.parent === self else { return }
+            self.didAutoFullscreen = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak player] in
+                guard let self = self, let player = player else { return }
+                guard player.mode == .inline, player.parent === self else { return }
+                self.toggleFullscreen(player)
+            }
         }
         inlinePlayer = p
         attachInline(p)

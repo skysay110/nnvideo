@@ -142,7 +142,7 @@ final class CategoryPageView: UIView, HomePageView {
             filterStack.bottomAnchor.constraint(equalTo: filterScroll.bottomAnchor),
             filterStack.widthAnchor.constraint(equalTo: filterScroll.widthAnchor),
 
-            collectionView.topAnchor.constraint(equalTo: filterScroll.bottomAnchor),
+            collectionView.topAnchor.constraint(equalTo: topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -190,7 +190,9 @@ final class CategoryPageView: UIView, HomePageView {
             rows += 1
         }
         filterHeight?.constant = CGFloat(rows) * 40
+        collectionView.contentInset.top = CGFloat(rows) * 40
         bringSubviewToFront(filterScroll)
+        applyFilterOffset()
     }
 
     private func makeFilterRow(title: String?, key: String, values: [String],
@@ -232,7 +234,7 @@ final class CategoryPageView: UIView, HomePageView {
                 guard let self = self else { return }
                 self.picked[key] = actual
                 self.rebuildFilters()
-                self.resetAndLoad()
+                self.resetAndLoad(keepOffset: true)
             }
             row.addArrangedSubview(lab)
         }
@@ -250,6 +252,15 @@ final class CategoryPageView: UIView, HomePageView {
             row.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor)
         ])
         return box
+    }
+
+    /// 筛选行跟随列表滚动：滑上去就收起，回到顶部就露出来
+    private func applyFilterOffset() {
+        let h = filterHeight?.constant ?? 0
+        guard h > 0 else { return }
+        let raw = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let off = max(0, min(raw, h))
+        filterScroll.transform = CGAffineTransform(translationX: 0, y: -off)
     }
 
     // MARK: - 列表
@@ -285,13 +296,25 @@ final class CategoryPageView: UIView, HomePageView {
         return "/list?area=\(area)&class=\(cls)&year=\(year)&lang=\(lang)&page=\(page)&type_id=\(Query.encode(category.id))\(order)"
     }
 
-    private func resetAndLoad() {
+    private func resetAndLoad(keepOffset: Bool = false) {
         token += 1
         loading = false
         hasMore = true
         page = 1
         items.removeAll()
+        if keepOffset {
+            // 只刷新数据，别把页面挪位置（筛选行要保持原样）
+            let y = collectionView.contentOffset.y
+            collectionView.reloadData()
+            collectionView.layoutIfNeeded()
+            collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            applyFilterOffset()
+            spinner.startAnimating()
+            loadPage()
+            return
+        }
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        applyFilterOffset()
         emptyLabel.isHidden = true
         collectionView.reloadData()
         spinner.startAnimating()
@@ -402,6 +425,7 @@ extension CategoryPageView: UICollectionViewDataSource, UICollectionViewDelegate
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView == collectionView else { return }
+        applyFilterOffset()
         saveScrollThrottled()
         let total = scrollView.contentSize.height
         if total > 0 && scrollView.contentOffset.y + scrollView.bounds.height > total - 700 {

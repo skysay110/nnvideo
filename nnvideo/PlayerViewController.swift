@@ -20,6 +20,7 @@ final class PlayerViewController: UIViewController {
     private var currentURL: URL?
     private var resolvedVia = ""
     private var requestToken = 0
+    private var notifiedOrientation = false
 
     // MARK: 播放内核
 
@@ -112,6 +113,8 @@ final class PlayerViewController: UIViewController {
     var onToggleFullscreen: ((PlayerViewController) -> Void)?
     /// 这条线路播不了（详情页负责自动换源）
     var onPlaybackFailed: ((PlayerViewController) -> Void)?
+    /// 拿到视频真实画面尺寸后回调：true = 横屏片（详情页负责自动全屏横屏）
+    var onReadyOrientation: ((PlayerViewController, Bool) -> Void)?
 
     /// 依据当前形态刷新按钮语义与紧凑度
     func applyMode() {
@@ -566,6 +569,7 @@ final class PlayerViewController: UIViewController {
 
     func load(session: PlaySession, startAt: Double = 0) {
         self.session = session
+        notifiedOrientation = false
         self.startAt = startAt
         titleLabel.text = session.vodName
         subtitleLabel.text = session.episodeName
@@ -616,6 +620,7 @@ final class PlayerViewController: UIViewController {
                 self.spinner.stopAnimating()
                 self.showError("")
                 self.applyStartPosition()
+                self.notifyOrientationIfNeeded()
             case .failed:
                 self.spinner.stopAnimating()
                 self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
@@ -632,6 +637,15 @@ final class PlayerViewController: UIViewController {
         scheduleHide()
         setupPIP()
         Log.write("player start host=\(url.host ?? "-") via=\(resolvedVia)")
+    }
+
+    /// 视频真实画面比例：宽 > 高说明是横屏片
+    private func notifyOrientationIfNeeded() {
+        guard !notifiedOrientation, let item = player.currentItem else { return }
+        let size = item.presentationSize
+        guard size.width > 1, size.height > 1 else { return }
+        notifiedOrientation = true
+        onReadyOrientation?(self, size.width > size.height * 1.05)
     }
 
     private func applyStartPosition() {
