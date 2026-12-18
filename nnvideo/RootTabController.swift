@@ -313,14 +313,14 @@ private final class TabCapsule: UIView {
     /// 液态拉伸：沿移动方向拉长再收拢（时钟 App 那种果冻感）
     /// 用 additive 动画叠加，不会和按下时的缩放冲突
     func stretch(_ dir: CGFloat) {
-        let x = CABasicAnimation(keyPath: "transform.scale.x")
+        let x = CAKeyframeAnimation(keyPath: "transform.scale.x")
         x.isAdditive = true
         x.values = [0, 0.18, 0]
         x.keyTimes = [0, 0.42, 1]
         x.duration = 0.38
         x.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
 
-        let y = CABasicAnimation(keyPath: "transform.scale.y")
+        let y = CAKeyframeAnimation(keyPath: "transform.scale.y")
         y.isAdditive = true
         y.values = [0, -0.07, 0]
         y.keyTimes = [0, 0.42, 1]
