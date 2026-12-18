@@ -1080,6 +1080,15 @@ final class PlayerViewController: UIViewController {
 
 extension PlayerViewController: UIGestureRecognizerDelegate {
 
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        // 竖直方向的拖动交给外层容器（竖屏全屏下滑退出），这里只管横向滑进度
+        if let p = g as? UIPanGestureRecognizer {
+            let v = p.velocity(in: view)
+            if abs(v.y) > abs(v.x) { return false }
+        }
+        return true
+    }
+
     func gestureRecognizer(_ a: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
         if a is UILongPressGestureRecognizer || b is UILongPressGestureRecognizer { return true }

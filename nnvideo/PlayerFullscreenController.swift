@@ -118,6 +118,8 @@ final class PlayerFullscreenController: UIViewController {
     private var playerCons: [NSLayoutConstraint] = []
     /// 转场结束后才允许显示关闭按钮
     private var controlsReady = false
+    /// 竖屏全屏时下滑退出用
+    private var draggingDown = false
 
     var onClose: ((PlayerViewController) -> Void)?
     /// 内嵌视频在窗口里的矩形，放大动画的起点
@@ -146,6 +148,12 @@ final class PlayerFullscreenController: UIViewController {
         stage.frame = view.bounds
         stage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(stage)
+
+        // 竖屏全屏时，往下拖可以退出全屏（和 QQ 里的视频一样）
+        let dragDown = UIPanGestureRecognizer(target: self, action: #selector(handleDragDown(_:)))
+        dragDown.cancelsTouchesInView = false
+        dragDown.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(dragDown)
 
         player.mode = .fullscreen
         if player.parent == nil { addChild(player) }
@@ -305,8 +313,48 @@ final class PlayerFullscreenController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if draggingDown { return }
         stage.transform = .identity
         if stage.frame != view.bounds, !isRotating { stage.frame = view.bounds }
+    }
+
+    /// 下滑退出：只在竖屏全屏（竖屏片或竖着拿手机）时生效
+    @objc private func handleDragDown(_ g: UIPanGestureRecognizer) {
+        guard view.bounds.height >= view.bounds.width else { return }
+        let t = g.translation(in: view)
+        switch g.state {
+        case .began:
+            draggingDown = true
+            controlsReady = false
+        case .changed:
+            let dy = max(0, t.y)
+            let scale = max(0.84, 1 - dy / (view.bounds.height * 2.4))
+            stage.transform = CGAffineTransform(translationX: 0, y: dy).scaledBy(x: scale, y: scale)
+            view.backgroundColor = UIColor.black.withAlphaComponent(max(0.3, 1 - dy / 420))
+        case .ended, .cancelled:
+            draggingDown = false
+            let dy = max(0, t.y)
+            let vy = g.velocity(in: view).y
+            if dy > 110 || vy > 900 {
+                UIView.animate(withDuration: 0.2) {
+                    self.stage.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height)
+                    self.view.backgroundColor = .clear
+                } completion: { _ in
+                    self.onClose?(self.player)
+                }
+            } else {
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.86,
+                               initialSpringVelocity: 0.4, options: [.curveEaseOut]) {
+                    self.stage.transform = .identity
+                    self.view.backgroundColor = .black
+                } completion: { _ in
+                    self.controlsReady = true
+                    self.updateCloseAlpha(self.player.controlsVisibleForHost)
+                }
+            }
+        default:
+            break
+        }
     }
 
     // MARK: 跟着系统转场一起动
@@ -369,6 +417,7 @@ final class PlayerFullscreenController: UIViewController {
         pv.removeFromSuperview()
         view.addSubview(pv)
         pv.frame = current
+        stage.transform = .identity
         pv.clipsToBounds = true
         controlsReady = false
 
