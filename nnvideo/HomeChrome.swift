@@ -115,19 +115,35 @@ final class TextTabBar: UIView {
         underlineCenter?.isActive = true
         underlineWidth?.isActive = true
 
-        let apply = {
+        func apply(_ retry: Bool) {
             self.layoutIfNeeded()
+            self.scroll.layoutIfNeeded()
             let r = target.convert(target.bounds, to: self.scroll)
-            self.scroll.scrollRectToVisible(r.insetBy(dx: -40, dy: -20), animated: false)
+            let visW = self.scroll.bounds.width
+            guard visW > 1 else { return }
+            let contentW = self.scroll.contentSize.width
+            // 内容宽度还没算出来时滚动会失效，下一帧再试一次
+            if contentW < 1, retry {
+                DispatchQueue.main.async { apply(false) }
+                return
+            }
+            let maxX = max(0, contentW - visW)
+            var x = self.scroll.contentOffset.x
+            if r.minX < 44 {
+                x = r.minX - 44
+            } else if r.maxX > visW - 44 {
+                x = r.maxX - visW + 44
+            }
+            x = min(max(0, x), maxX)
+            self.scroll.setContentOffset(CGPoint(x: x, y: 0), animated: false)
         }
         if animated {
             UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.86,
                            initialSpringVelocity: 0.4, options: [.curveEaseOut]) {
-                apply()
+                self.layoutIfNeeded()
             }
-        } else {
-            apply()
         }
+        apply(true)
     }
 }
 

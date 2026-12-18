@@ -294,8 +294,9 @@ extension MainViewController: UIScrollViewDelegate {
         guard idx >= 0, idx < tabs.count else { return }
         if idx != typeIndex {
             typeIndex = idx
-            catBar.select(idx)
             (pages[idx] as? HomePageView)?.start()
         }
+        // 停下来再对一次，确保分类条一定滚到当前项
+        catBar.select(idx)
     }
 }
