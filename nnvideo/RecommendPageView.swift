@@ -83,6 +83,7 @@ final class RecommendGrid: UIView {
     private let header = UIView()
     private var collection: UICollectionView!
     private var heightC: NSLayoutConstraint?
+    private let flow = UICollectionViewFlowLayout()
     private var items: [VodItem] = []
 
     init(title: String, typeId: String) {
@@ -121,7 +122,7 @@ final class RecommendGrid: UIView {
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
 
-        let layout = UICollectionViewFlowLayout()
+        let layout = flow
         layout.minimumInteritemSpacing = 10
         layout.minimumLineSpacing = 14
         layout.sectionInset = UIEdgeInsets(top: 8, left: 14, bottom: 6, right: 14)
@@ -173,17 +174,20 @@ final class RecommendGrid: UIView {
             }
             self.items = Array(list)
             self.collection.reloadData()
-            self.collection.layoutIfNeeded()
             self.updateHeight()
+            self.collection.layoutIfNeeded()
         }
     }
 
-    /// 按当前实际宽度算两行/一行的高度（旋转、分屏、字号变化后会自动重算）
+    /// 按当前实际宽度算卡片尺寸与区块高度（旋转、分屏、字号变化后自动重算）
     private func updateHeight() {
         let w = collection.bounds.width > 1 ? collection.bounds.width : bounds.width
         guard w > 1 else { return }
+        // 三列：左右各 14 的 sectionInset + 两条 10 的间距
         let iw = floor((w - 28 - 20) / 3)
         let rh = floor(iw * 1.5) + 46
+        let size = CGSize(width: iw, height: rh)
+        if flow.itemSize != size { flow.itemSize = size }
         let rows: CGFloat = items.count > 3 ? 2 : 1
         let target = rh * rows + 14
         if let c = heightC, abs(c.constant - target) > 0.5 { c.constant = target }
@@ -197,9 +201,9 @@ final class RecommendGrid: UIView {
         guard w > 1 else { return }
         if abs(w - lastLayoutWidth) > 0.5 {
             lastLayoutWidth = w
+            updateHeight()
             collection.collectionViewLayout.invalidateLayout()
             collection.layoutIfNeeded()
-            updateHeight()
         }
     }
 
@@ -220,12 +224,6 @@ extension RecommendGrid: UICollectionViewDataSource, UICollectionViewDelegateFlo
         return cell
     }
 
-    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
-                        sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let w = collectionView.bounds.width
-        let itemW = floor((w - 28 - 20) / 3)
-        return CGSize(width: itemW, height: floor(itemW * 1.5) + 46)
-    }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         onOpen?(items[indexPath.item])
