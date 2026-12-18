@@ -1126,6 +1126,9 @@ final class DetailViewController: UIViewController {
         playerVisible = true
         playerBox.isHidden = false
 
+        // 先把详情页摆成最终样子（视频框高度、封面收起），收缩时下面就是它
+        prepareInlineSlot()
+
         // 下滑出去的，画面已经淡没了，直接交接
         if host.closedByDrag {
             AppOrientation.lock(.portrait)
@@ -1147,20 +1150,27 @@ final class DetailViewController: UIViewController {
         host.prepareExit()
     }
 
-    /// 把播放器交还内嵌框并关掉全屏容器
-    private func handOff(host: PlayerFullscreenController, player: PlayerViewController) {
-        _ = host.releasePlayer()
-
-        // 按竖屏尺寸把视频框定好，交接时位置和刚收缩到的位置完全一致
+    /// 退出前先把详情页的视频框按竖屏摆好，收缩落地时不会跳一下
+    private func prepareInlineSlot() {
+        playerVisible = true
+        playerBox.isHidden = false
+        // 别让封面在交接前冒出来
+        heroImage.isHidden = true
         let w = min(view.bounds.width, view.bounds.height)
         let hgt = max(view.bounds.width, view.bounds.height)
         if let c = playerHeightC {
-            c.constant = min(floor(w * 9 / 16), floor(hgt * 0.9))
+            let target = min(floor(w * 9 / 16), floor(hgt * 0.9))
+            if abs(c.constant - target) > 0.5 {
+                c.constant = target
+                view.layoutIfNeeded()
+            }
         }
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
+    }
 
-        playerBox.isHidden = false
+    /// 把播放器交还内嵌框并关掉全屏容器
+    private func handOff(host: PlayerFullscreenController, player: PlayerViewController) {
+        _ = host.releasePlayer()
+        prepareInlineSlot()
         attachInline(player)
         host.dismiss(animated: false, completion: nil)
     }

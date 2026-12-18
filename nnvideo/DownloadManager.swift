@@ -153,37 +153,75 @@ final class DownloadManager: NSObject {
     }
 
     private func downloadDirect(id: String, url: URL) {
-        let req = URLRequest(url: url, timeoutInterval: 30)
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.setValue(DownloadManager.browserUA, forHTTPHeaderField: "User-Agent")
+        if let scheme = url.scheme, let host = url.host {
+            req.setValue("\(scheme)://\(host)/", forHTTPHeaderField: "Referer")
+        }
         let task = session.downloadTask(with: req)
         task.taskDescription = id
         task.resume()
     }
 
+    static let browserUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
     private func exportHLS(id: String, url: URL) {
         guard let t = task(id: id) else { next(); return }
-        let out = t.fileURL
-        try? FileManager.default.removeItem(at: out)
-        let asset = AVURLAsset(url: url)
-        guard let ex = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-            fail(id: id, note: "这个源不支持转存")
-            return
-        }
-        ex.outputURL = out
-        ex.outputFileType = .mp4
-        ex.shouldOptimizeForNetworkUse = true
-        exporting = ex
-        startPoll(id: id)
-
-        ex.exportAsynchronously { [weak self] in
+        let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPHeaderFieldsKey: ["User-Agent": DownloadManager.browserUA]])
+        asset.loadValuesAsynchronously(forKeys: ["exportable", "tracks"]) { [weak self] in
             DispatchQueue.main.async {
                 guard let self = self, self.runningId == id else { return }
-                self.stopPoll()
-                if ex.status == .completed {
-                    self.finish(id: id, url: out)
-                } else if ex.status == .cancelled {
-                    self.next()
-                } else {
-                    self.fail(id: id, note: ex.error?.localizedDescription ?? "转存失败")
+                var err: NSError?
+                let st = asset.statusOfValue(forKey: "exportable", error: &err)
+                guard st == .loaded else {
+                    self.fail(id: id, note: "这个源不支持缓存（加密流或防盗链）")
+                    return
+                }
+                // 挑一个这个资源真正支持的预设
+                let presets = AVAssetExportSession.exportPresets(compatibleWith: asset)
+                let order = [AVAssetExportPresetHighestQuality, AVAssetExportPresetMediumQuality,
+                             AVAssetExportPresetLowQuality, AVAssetExportPresetPassthrough]
+                guard let presetName = order.first(where: { presets.contains($0) }) ?? presets.first else {
+                    self.fail(id: id, note: "这个源转不了，换条线路试试")
+                    return
+                }
+                guard let ex = AVAssetExportSession(asset: asset, presetName: presetName) else {
+                    self.fail(id: id, note: "这个源转不了，换条线路试试")
+                    return
+                }
+                // 按它支持的封装来（有的源只能写 mov）
+                let ext = ex.supportedFileTypes.contains(.mp4) ? "mp4"
+                        : (ex.supportedFileTypes.contains(.mov) ? "mov" : "mp4")
+                var name = t.fileName
+                if ext != "mp4" {
+                    name = (name as NSString).deletingPathExtension + "." + ext
+                }
+                if let i = self.tasks.firstIndex(where: { $0.id == id }) {
+                    self.tasks[i].fileName = name
+                }
+                let out = DownloadManager.storageDir.appendingPathComponent(name)
+                try? FileManager.default.removeItem(at: out)
+
+                ex.outputURL = out
+                ex.outputFileType = ext == "mp4" ? .mp4 : .mov
+                ex.shouldOptimizeForNetworkUse = true
+                self.exporting = ex
+                self.startPoll(id: id)
+
+                ex.exportAsynchronously { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self = self, self.runningId == id else { return }
+                        self.stopPoll()
+                        if ex.status == .completed {
+                            self.finish(id: id, url: out)
+                        } else if ex.status == .cancelled {
+                            self.next()
+                        } else {
+                            let e = ex.error as NSError?
+                            let code = e.map { "(\($0.domain) \($0.code))" } ?? ""
+                            self.fail(id: id, note: "转存失败 \(code) 换条线路试试")
+                        }
+                    }
                 }
             }
         }
@@ -267,7 +305,7 @@ final class DownloadManager: NSObject {
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(at: DownloadManager.storageDir,
                                                  includingPropertiesForKeys: [.fileSizeKey])) ?? []
-        for u in files where u.pathExtension.lowercased() == "mp4" {
+        for u in files where ["mp4", "mov"].contains(u.pathExtension.lowercased()) {
             let size = Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             guard size > 1024 else { continue }
             let base = u.deletingPathExtension().lastPathComponent
@@ -316,6 +354,12 @@ extension DownloadManager: URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
         guard let id = downloadTask.taskDescription, let t = task(id: id) else { return }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            DispatchQueue.main.async { [weak self] in
+                self?.fail(id: id, note: "服务器拒绝下载（\(http.statusCode)）")
+            }
+            return
+        }
         let dest = t.fileURL
         try? FileManager.default.removeItem(at: dest)
         do {

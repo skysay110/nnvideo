@@ -425,20 +425,21 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     func animateShrink(to target: CGRect, done: @escaping () -> Void) {
         view.layoutIfNeeded()
         guard let pv = player.view else { done(); return }
+        stage.transform = .identity
         NSLayoutConstraint.deactivate(playerCons)
         pv.translatesAutoresizingMaskIntoConstraints = true
-        let current = view.convert(pv.frame, from: pv.superview)
-        pv.removeFromSuperview()
-        view.addSubview(pv)
-        pv.frame = current
-        stage.transform = .identity
+        // 就在画布里缩，不再把视频搬到别的父视图（搬家会黑一帧）
+        let from = view.convert(pv.frame, from: pv.superview)
+        pv.frame = stage.convert(from, from: view)
         pv.clipsToBounds = true
         controlsReady = false
+        // 黑幕立刻撤掉：下面详情页已经摆成最终样子，收缩过程直接落在视频框里
+        dim.alpha = 0
+        let to = stage.convert(view.convert(target, from: nil), from: view)
 
-        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut]) {
-            pv.frame = target
+        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseInOut]) {
+            pv.frame = to
             pv.layer.cornerRadius = 10
-            self.dim.alpha = 0
             self.closeBtn.alpha = 0
             self.hint.alpha = 0
         } completion: { _ in
