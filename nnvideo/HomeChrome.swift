@@ -117,7 +117,8 @@ final class TextTabBar: UIView {
 
         let apply = {
             self.layoutIfNeeded()
-            let r = target.convert(target.bounds, to: self.scroll)\n            self.scroll.scrollRectToVisible(r.insetBy(dx: -40, dy: -20), animated: false)
+            let r = target.convert(target.bounds, to: self.scroll)
+            self.scroll.scrollRectToVisible(r.insetBy(dx: -40, dy: -20), animated: false)
         }
         if animated {
             UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.86,
