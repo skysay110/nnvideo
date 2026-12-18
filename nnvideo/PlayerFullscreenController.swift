@@ -433,13 +433,13 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         pv.frame = stage.convert(from, from: view)
         pv.clipsToBounds = true
         controlsReady = false
-        // 黑幕立刻撤掉：下面详情页已经摆成最终样子，收缩过程直接落在视频框里
-        dim.alpha = 0
+        // 黑幕随收缩一起淡掉：下面详情页已经摆成最终样子，落地时正好接上
         let to = stage.convert(view.convert(target, from: nil), from: view)
 
         UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseInOut]) {
             pv.frame = to
             pv.layer.cornerRadius = 10
+            self.dim.alpha = 0
             self.closeBtn.alpha = 0
             self.hint.alpha = 0
         } completion: { _ in
