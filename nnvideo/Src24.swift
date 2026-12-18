@@ -167,55 +167,80 @@ final class Src24 {
             done(nil)
             return
         }
-        var req = URLRequest(url: full)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 15
-        for (k, v) in Session.commonHeaders() { req.setValue(v, forHTTPHeaderField: k) }
-        // 缓存服务除公共头外还校验这几项（与安卓端一致）
-        req.setValue("1", forHTTPHeaderField: "y")
-        req.setValue("com.sexy.goddess", forHTTPHeaderField: "packageName")
-        req.setValue("1.7.0", forHTTPHeaderField: "version")
-        req.setValue(Session.deviceId, forHTTPHeaderField: "deviceCode")
-        req.setValue("iPhone", forHTTPHeaderField: "modelName")
-        if let t = Session.token {
-            req.setValue(t, forHTTPHeaderField: "t")
-            req.setValue(t, forHTTPHeaderField: "token")
-        }
-        req.setValue("\(ts)", forHTTPHeaderField: "X-Cache-Time")
-        req.setValue(nonce, forHTTPHeaderField: "X-Cache-Nonce")
-        req.setValue(sig, forHTTPHeaderField: "X-Cache-Signature")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data(payload.utf8)
 
-        URLSession.shared.dataTask(with: req) { data, resp, err in
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard let data = data, status == 200,
-                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let d = Data(base64Encoded: API.text(obj["data"])),
-                  let tag = Data(base64Encoded: API.text(obj["tag"])),
-                  let rnonce = Data(base64Encoded: API.text(obj["nonce"])) else {
-                Log.write("src24 http fail status=\(status) err=\(err?.localizedDescription ?? "-")")
-                self.lastError = status > 0 ? "缓存线路请求失败(\(status))" : "缓存线路网络错误"
-                done(nil)
-                return
+        func headers(device: String, withToken: Bool) -> [String: String] {
+            var h = Session.commonHeaders()
+            h["d"] = device
+            h["y"] = "1"
+            h["packageName"] = "com.sexy.goddess"
+            h["version"] = "1.7.0"
+            h["deviceCode"] = device
+            h["modelName"] = "iPhone"
+            if withToken, let t = Session.token { h["t"] = t }
+            h["X-Cache-Time"] = "\(ts)"
+            h["X-Cache-Nonce"] = nonce
+            h["X-Cache-Signature"] = sig
+            h["Content-Type"] = "application/json"
+            return h
+        }
+
+        // 首选用 App 自己的设备号；被拒时退回安卓端同款固定设备号再试一次
+        let variants: [(String, Bool)] = [(Session.deviceId, true), ("9774d56d682e549c", false)]
+        let payloadData = Data(payload.utf8)
+
+        func attempt(_ index: Int) {
+            guard index < variants.count else { done(nil); return }
+            let (device, withToken) = variants[index]
+            var req = URLRequest(url: full)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            for (k, v) in headers(device: device, withToken: withToken) {
+                req.setValue(v, forHTTPHeaderField: k)
             }
-            // ts 可能是浮点数，必须按整数格式化，否则 AAD 不一致解不开
-            let rts = (obj["ts"] as? NSNumber)?.int64Value ?? 0
-            let reqNonce = API.text(obj["request_nonce"]).isEmpty ? nonce : API.text(obj["request_nonce"])
-            let raad = "play-cache-v1\nresponse\nPOST\n\(reqNonce)\n\(rts)\n\(API.text(obj["nonce"]))\n\(status)"
-            do {
-                let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: rnonce),
-                                                ciphertext: d, tag: tag)
-                let pt = try AES.GCM.open(box, using: SymmetricKey(data: encKeyData),
-                                          authenticating: Data(raad.utf8))
-                let parsed = (try? JSONSerialization.jsonObject(with: pt)) as? [String: Any]
-                done(parsed)
-            } catch {
-                Log.write("src24 open fail \(error.localizedDescription)")
-                self.lastError = "缓存线路解密失败"
-                done(nil)
-            }
-        }.resume()
+            req.httpBody = payloadData
+            URLSession.shared.dataTask(with: req) { data, resp, err in
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200, let data = data,
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let d = Data(base64Encoded: API.text(obj["data"])),
+                      let tag = Data(base64Encoded: API.text(obj["tag"])),
+                      let rnonce = Data(base64Encoded: API.text(obj["nonce"])) else {
+                    let snippet = data.flatMap { String(data: $0.prefix(40), encoding: .utf8) } ?? ""
+                    Log.write("src24 http fail status=\(status) err=\(err?.localizedDescription ?? "-")")
+                    if status == 0 || status == 403 || status == 401 || status == 500 {
+                        attempt(index + 1)
+                        return
+                    }
+                    self.lastError = "缓存线路请求失败(\(status))\(snippet.isEmpty ? "" : " " + snippet)"
+                    done(nil)
+                    return
+                }
+                self.decrypt(data: data, obj: obj, d: d, tag: tag, rnonce: rnonce,
+                             nonce: nonce, status: status, encKey: encKeyData, done: done)
+            }.resume()
+        }
+        attempt(0)
+    }
+
+    private func decrypt(data: Data, obj: [String: Any], d: Data, tag: Data, rnonce: Data,
+                         nonce: String, status: Int, encKey: Data,
+                         done: @escaping ([String: Any]?) -> Void) {
+        // ts 可能是浮点数，必须按整数格式化，否则 AAD 不一致解不开
+        let rts = (obj["ts"] as? NSNumber)?.int64Value ?? 0
+        let reqNonce = API.text(obj["request_nonce"]).isEmpty ? nonce : API.text(obj["request_nonce"])
+        let raad = "play-cache-v1\nresponse\nPOST\n\(reqNonce)\n\(rts)\n\(API.text(obj["nonce"]))\n\(status)"
+        do {
+            let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: rnonce),
+                                            ciphertext: d, tag: tag)
+            let pt = try AES.GCM.open(box, using: SymmetricKey(data: encKey),
+                                      authenticating: Data(raad.utf8))
+            let parsed = (try? JSONSerialization.jsonObject(with: pt)) as? [String: Any]
+            done(parsed)
+        } catch {
+            Log.write("src24 open fail \(error.localizedDescription)")
+            self.lastError = "缓存线路解密失败"
+            done(nil)
+        }
     }
 
     // MARK: - 工具
