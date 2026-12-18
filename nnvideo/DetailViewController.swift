@@ -1,25 +1,31 @@
 import UIKit
 
-/// 详情页：模糊海报头图 + 立即播放 + 简介 + 播放源 + 选集
+/// 详情页：模糊海报头图 + 立即播放 / 继续观看 + 简介 + 播放源 + 选集
 final class DetailViewController: UIViewController {
 
     private let vodId: String
     private var fallbackName: String
     private var fallbackPic: String
+    private var currentPic = ""
 
     private let hero = UIView()
     private let heroImage = UIImageView()
     private let heroBlur = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
-    private let heroFade = GradientView(colors: [UIColor(white: 0, alpha: 0.15), Theme.bg])
+    private let heroFade = GradientView(colors: [UIColor(white: 0, alpha: 0.10),
+                                                 UIColor(red: 0.024, green: 0.024, blue: 0.039, alpha: 0.86),
+                                                 UIColor(red: 0.024, green: 0.024, blue: 0.039, alpha: 1)],
+                                        locations: [0.0, 0.55, 1.0])
     private let poster = UIImageView()
     private let nameLabel = UILabel()
     private let metaLabel = UILabel()
-    private let textBox = UIStackView()
     private let scoreLabel = UILabel()
-    private let backButton = UIButton(type: .system)
+    private let textBox = UIStackView()
+    private let backButton = GlassIconButton(icon: "chevron.left", size: 34)
+    private let topFade = GradientView(colors: [UIColor(white: 0, alpha: 0.55), UIColor(white: 0, alpha: 0)])
 
     private let scroll = UIScrollView()
     private let stack = UIStackView()
+    private let tipView = GlassView(tone: .dark, radius: 18)
     private let tipLabel = UILabel()
 
     private var sources: [PlaySource] = []
@@ -31,7 +37,9 @@ final class DetailViewController: UIViewController {
     private var descMore: UIButton?
     private var descOpen = false
     private var sourceBar: ChipBar?
-    private var playButton: UIButton?
+    private var playButton: PrimaryButton?
+    private var continueButton: GlassButton?
+    private var detailData: [String: Any]?
 
     init(vodId: String, fallbackName: String = "", fallbackPic: String = "") {
         self.vodId = vodId
@@ -62,11 +70,10 @@ final class DetailViewController: UIViewController {
         view.addSubview(scroll)
 
         stack.axis = .vertical
-        stack.spacing = 18
+        stack.spacing = 20
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
 
-        // 头图（模糊海报 + 渐隐到背景色）
         hero.translatesAutoresizingMaskIntoConstraints = false
         hero.clipsToBounds = true
         scroll.addSubview(hero)
@@ -84,24 +91,25 @@ final class DetailViewController: UIViewController {
 
         poster.contentMode = .scaleAspectFill
         poster.clipsToBounds = true
-        poster.layer.cornerRadius = 10
+        poster.layer.cornerRadius = 12
+        poster.layer.cornerCurve = .continuous
         poster.layer.borderWidth = 1
-        poster.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
+        poster.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
         poster.backgroundColor = Theme.surface
         poster.translatesAutoresizingMaskIntoConstraints = false
         hero.addSubview(poster)
 
         nameLabel.text = fallbackName
-        nameLabel.font = Theme.font(18, .bold)
+        nameLabel.font = Theme.font(19, .heavy)
         nameLabel.textColor = Theme.txt
         nameLabel.numberOfLines = 2
         nameLabel.layer.shadowColor = UIColor.black.cgColor
-        nameLabel.layer.shadowOpacity = 0.5
-        nameLabel.layer.shadowRadius = 4
+        nameLabel.layer.shadowOpacity = 0.55
+        nameLabel.layer.shadowRadius = 5
         nameLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
 
         metaLabel.font = Theme.font(11.5)
-        metaLabel.textColor = UIColor(white: 0.82, alpha: 1)
+        metaLabel.textColor = UIColor(white: 0.84, alpha: 1)
         metaLabel.numberOfLines = 2
 
         scoreLabel.font = Theme.numFont(12, .semibold)
@@ -116,26 +124,25 @@ final class DetailViewController: UIViewController {
         textBox.addArrangedSubview(scoreLabel)
         hero.addSubview(textBox)
 
-        backButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
-        backButton.tintColor = .white
-        backButton.backgroundColor = UIColor(white: 0, alpha: 0.42)
-        backButton.layer.cornerRadius = 16
-        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
-        backButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(backButton)
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+
+        topFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topFade)
+        view.bringSubviewToFront(backButton)
+
+        tipView.translatesAutoresizingMaskIntoConstraints = false
+        tipView.alpha = 0
+        tipView.isUserInteractionEnabled = false
+        view.addSubview(tipView)
 
         tipLabel.font = Theme.font(12.5)
         tipLabel.textColor = .white
         tipLabel.textAlignment = .center
         tipLabel.numberOfLines = 0
-        tipLabel.backgroundColor = UIColor(white: 0.1, alpha: 0.94)
-        tipLabel.layer.cornerRadius = 12
-        tipLabel.layer.borderWidth = 0.5
-        tipLabel.layer.borderColor = Theme.line.cgColor
-        tipLabel.clipsToBounds = true
-        tipLabel.isHidden = true
         tipLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(tipLabel)
+        tipView.content.addSubview(tipLabel)
 
         NSLayoutConstraint.activate([
             heroImage.topAnchor.constraint(equalTo: hero.topAnchor),
@@ -153,42 +160,49 @@ final class DetailViewController: UIViewController {
             heroFade.trailingAnchor.constraint(equalTo: hero.trailingAnchor),
             heroFade.bottomAnchor.constraint(equalTo: hero.bottomAnchor),
 
-            poster.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 16),
-            poster.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -16),
-            poster.widthAnchor.constraint(equalToConstant: 96),
-            poster.heightAnchor.constraint(equalToConstant: 144),
+            poster.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 18),
+            poster.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -18),
+            poster.widthAnchor.constraint(equalToConstant: 100),
+            poster.heightAnchor.constraint(equalToConstant: 150),
 
             textBox.leadingAnchor.constraint(equalTo: poster.trailingAnchor, constant: 14),
             textBox.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -16),
-            textBox.bottomAnchor.constraint(equalTo: poster.bottomAnchor),
+            textBox.bottomAnchor.constraint(equalTo: poster.bottomAnchor, constant: -2),
 
             scroll.topAnchor.constraint(equalTo: view.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            stack.topAnchor.constraint(equalTo: hero.bottomAnchor, constant: 16),
+            stack.topAnchor.constraint(equalTo: hero.bottomAnchor, constant: 18),
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -40),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -50),
 
             hero.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             hero.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
             hero.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             hero.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            hero.heightAnchor.constraint(equalToConstant: 232),
+            hero.heightAnchor.constraint(equalToConstant: 250),
+
+            topFade.topAnchor.constraint(equalTo: view.topAnchor),
+            topFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topFade.heightAnchor.constraint(equalToConstant: 120),
 
             backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            backButton.widthAnchor.constraint(equalToConstant: 32),
-            backButton.heightAnchor.constraint(equalToConstant: 32),
+            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
 
-            tipLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            tipLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            tipLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48)
+            tipView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            tipView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 54),
+            tipView.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -40),
+
+            tipLabel.leadingAnchor.constraint(equalTo: tipView.content.leadingAnchor, constant: 14),
+            tipLabel.trailingAnchor.constraint(equalTo: tipView.content.trailingAnchor, constant: -14),
+            tipLabel.topAnchor.constraint(equalTo: tipView.content.topAnchor, constant: 8),
+            tipLabel.bottomAnchor.constraint(equalTo: tipView.content.bottomAnchor, constant: -8)
         ])
 
-        heroImage.image = nil
         if !fallbackPic.isEmpty {
             ImageStore.shared.image(for: fallbackPic) { [weak self] img in
                 self?.heroImage.image = img
@@ -196,7 +210,6 @@ final class DetailViewController: UIViewController {
             }
         }
 
-        // 首屏占位
         let loading = UILabel()
         loading.text = "加载中…"
         loading.font = Theme.font(12.5)
@@ -218,6 +231,7 @@ final class DetailViewController: UIViewController {
                 self.flashTip("详情加载失败，返回重试")
                 return
             }
+            self.detailData = d
             self.render(d)
         }
     }
@@ -258,6 +272,7 @@ final class DetailViewController: UIViewController {
         descMore = nil
         sourceBar = nil
         playButton = nil
+        continueButton = nil
         selectedEpisode = -1
 
         let name = API.text(d["vod_name"])
@@ -265,6 +280,7 @@ final class DetailViewController: UIViewController {
         nameLabel.text = fallbackName
 
         let pic = API.text(d["vod_pic"])
+        currentPic = pic.isEmpty ? fallbackPic : pic
         if !pic.isEmpty {
             ImageStore.shared.image(for: pic) { [weak self] img in
                 self?.heroImage.image = img
@@ -291,34 +307,39 @@ final class DetailViewController: UIViewController {
         sources = DetailViewController.parseSources(d)
         sourceIndex = 0
 
-        // 主要操作
-        let actionRow = UIStackView()
-        actionRow.axis = .horizontal
-        actionRow.spacing = 10
+        // 继续观看：读取本地历史
+        if let rec = HistoryStore.shared.record(vodId) {
+            if let idx = sources.firstIndex(where: { $0.playerId == rec.playerId }) {
+                sourceIndex = idx
+            }
+            if rec.position > 5 {
+                let btn = GlassButton(title: "继续观看 \(Theme.duration(rec.position))", icon: "play.circle")
+                btn.addTarget(self, action: #selector(tapContinue), for: .touchUpInside)
+                btn.heightAnchor.constraint(equalToConstant: 46).isActive = true
+                stack.addArrangedSubview(btn)
+                continueButton = btn
+                selectedEpisode = rec.index
+            }
+        }
 
-        let play = UIButton(type: .system)
-        play.setImage(UIImage(systemName: "play.fill"), for: .normal)
-        play.setTitle("  立即播放", for: .normal)
-        play.tintColor = .white
-        play.setTitleColor(.white, for: .normal)
-        play.titleLabel?.font = Theme.font(15, .semibold)
-        play.backgroundColor = Theme.accent
-        play.layer.cornerRadius = 23
-        Theme.glow(play, color: Theme.accent, radius: 12, opacity: 0.45)
+        // 立即播放
+        let play = PrimaryButton(title: "立即播放", icon: "play.fill")
+        play.heightAnchor.constraint(equalToConstant: 52).isActive = true
         play.addTarget(self, action: #selector(tapPlay), for: .touchUpInside)
-        play.heightAnchor.constraint(equalToConstant: 46).isActive = true
-        actionRow.addArrangedSubview(play)
+        stack.addArrangedSubview(play)
         playButton = play
-
-        stack.addArrangedSubview(actionRow)
 
         // 简介
         let content = API.text(d["vod_content"])
         if !content.isEmpty {
+            let card = GlassView(tone: .regular, radius: 20)
+            card.translatesAutoresizingMaskIntoConstraints = false
             let box = UIStackView()
             box.axis = .vertical
             box.spacing = 8
+            box.translatesAutoresizingMaskIntoConstraints = false
             box.addArrangedSubview(sectionTitle("剧情简介"))
+            card.content.addSubview(box)
 
             let lab = UILabel()
             lab.text = content
@@ -331,17 +352,22 @@ final class DetailViewController: UIViewController {
 
             let more = UIButton(type: .system)
             more.setTitle("展开全部", for: .normal)
-            more.titleLabel?.font = Theme.font(12)
+            more.titleLabel?.font = Theme.font(12, .semibold)
             more.setTitleColor(Theme.accent, for: .normal)
             more.contentHorizontalAlignment = .left
             more.addTarget(self, action: #selector(toggleDesc), for: .touchUpInside)
             box.addArrangedSubview(more)
             descMore = more
 
-            stack.addArrangedSubview(box)
+            NSLayoutConstraint.activate([
+                box.topAnchor.constraint(equalTo: card.content.topAnchor, constant: 14),
+                box.leadingAnchor.constraint(equalTo: card.content.leadingAnchor, constant: 14),
+                box.trailingAnchor.constraint(equalTo: card.content.trailingAnchor, constant: -14),
+                box.bottomAnchor.constraint(equalTo: card.content.bottomAnchor, constant: -14)
+            ])
+            stack.addArrangedSubview(card)
         }
 
-        // 播放源 + 选集
         if sources.isEmpty {
             stack.addArrangedSubview(sectionTitle("播放列表"))
             let e = UILabel()
@@ -350,18 +376,17 @@ final class DetailViewController: UIViewController {
             e.textColor = Theme.faint
             stack.addArrangedSubview(e)
             play.isEnabled = false
-            play.backgroundColor = UIColor(white: 1, alpha: 0.1)
-            play.layer.shadowOpacity = 0
+            play.alpha = 0.45
             return
         }
 
         if sources.count > 1 {
             let box = UIStackView()
             box.axis = .vertical
-            box.spacing = 6
+            box.spacing = 8
             box.addArrangedSubview(sectionTitle("播放源"))
             let bar = ChipBar(style: .soft)
-            bar.setItems(sources.map { DetailViewController.sourceLabel($0.playerId) }, selected: 0)
+            bar.setItems(sources.map { DetailViewController.sourceLabel($0.playerId) }, selected: sourceIndex)
             bar.onSelect = { [weak self] idx in
                 guard let self = self else { return }
                 self.sourceIndex = max(0, min(idx, self.sources.count - 1))
@@ -373,10 +398,12 @@ final class DetailViewController: UIViewController {
             stack.addArrangedSubview(box)
         }
 
-        let epBox = UIStackView()
-        epBox.axis = .vertical
-        epBox.spacing = 8
-        epBox.addArrangedSubview(sectionTitle("选集"))
+        let epBox = UIView()
+        epBox.translatesAutoresizingMaskIntoConstraints = false
+
+        let epTitle = sectionTitle("选集")
+        epTitle.translatesAutoresizingMaskIntoConstraints = false
+        epBox.addSubview(epTitle)
 
         let cv = UICollectionView(frame: .zero, collectionViewLayout: episodeFlow())
         cv.backgroundColor = .clear
@@ -385,12 +412,24 @@ final class DetailViewController: UIViewController {
         cv.delegate = self
         cv.register(EpisodeCell.self, forCellWithReuseIdentifier: EpisodeCell.reuseID)
         cv.translatesAutoresizingMaskIntoConstraints = false
-        epBox.addArrangedSubview(cv)
+        epBox.addSubview(cv)
         episodeCollection = cv
-        episodeHeight = cv.heightAnchor.constraint(equalToConstant: 40)
-        episodeHeight?.isActive = true
-        stack.addArrangedSubview(epBox)
 
+        episodeHeight = cv.heightAnchor.constraint(equalToConstant: 48)
+        episodeHeight?.isActive = true
+
+        NSLayoutConstraint.activate([
+            epTitle.topAnchor.constraint(equalTo: epBox.topAnchor),
+            epTitle.leadingAnchor.constraint(equalTo: epBox.leadingAnchor),
+            epTitle.trailingAnchor.constraint(lessThanOrEqualTo: epBox.trailingAnchor),
+
+            cv.topAnchor.constraint(equalTo: epTitle.bottomAnchor, constant: 10),
+            cv.leadingAnchor.constraint(equalTo: epBox.leadingAnchor),
+            cv.trailingAnchor.constraint(equalTo: epBox.trailingAnchor),
+            cv.bottomAnchor.constraint(equalTo: epBox.bottomAnchor)
+        ])
+
+        stack.addArrangedSubview(epBox)
         reloadEpisodes()
     }
 
@@ -420,7 +459,7 @@ final class DetailViewController: UIViewController {
 
         let lab = UILabel()
         lab.text = text
-        lab.font = Theme.font(14, .semibold)
+        lab.font = Theme.font(14.5, .semibold)
         lab.textColor = Theme.txt
         lab.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(lab)
@@ -448,31 +487,35 @@ final class DetailViewController: UIViewController {
 
     // MARK: - 提示
 
-    private func showTip(_ text: String) {
-        tipLabel.text = "  \(text)  "
-        tipLabel.isHidden = false
-        tipLabel.sizeToFit()
-        tipLabel.layoutIfNeeded()
-    }
-
-    private func hideTip() {
-        tipLabel.isHidden = true
-    }
-
     private func flashTip(_ text: String) {
-        showTip(text)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-            self?.hideTip()
-        }
+        tipLabel.text = text
+        tipView.alpha = 1
+        UIView.animate(withDuration: 0.2, delay: 2.2, options: [], animations: {
+            self.tipView.alpha = 0
+        }, completion: nil)
     }
 
     // MARK: - 播放
 
     @objc private func tapPlay() {
-        play(selectedEpisode >= 0 ? selectedEpisode : 0)
+        play(selectedEpisode >= 0 ? selectedEpisode : 0, startAt: 0)
     }
 
-    private func play(_ index: Int) {
+    @objc private func tapContinue() {
+        guard let rec = HistoryStore.shared.record(vodId) else {
+            tapPlay()
+            return
+        }
+        if let idx = sources.firstIndex(where: { $0.playerId == rec.playerId }) {
+            sourceIndex = idx
+            if let bar = sourceBar {
+                bar.select(idx)
+            }
+        }
+        play(rec.index, startAt: rec.position)
+    }
+
+    private func play(_ index: Int, startAt: Double) {
         guard sourceIndex < sources.count else { return }
         let src = sources[sourceIndex]
         guard index >= 0, index < src.episodes.count else { return }
@@ -480,27 +523,14 @@ final class DetailViewController: UIViewController {
         selectedEpisode = index
         episodeCollection?.reloadData()
 
-        let ep = src.episodes[index]
-        let title = fallbackName.isEmpty ? ep.name : fallbackName + " · " + ep.name
-        showTip("正在解析播放地址…")
-
-        var next: (() -> Void)? = nil
-        if index + 1 < src.episodes.count {
-            next = { [weak self] in
-                DispatchQueue.main.async { self?.play(index + 1) }
-            }
-        }
-
-        PlayResolver.shared.resolve(playerId: src.playerId, epUrl: ep.url) { [weak self] url, via in
-            guard let self = self else { return }
-            guard let url = url else {
-                self.flashTip("这个源暂时播不了（\(via)）")
-                return
-            }
-            self.hideTip()
-            Log.write("play via \(via)")
-            PlayerHost.shared.play(url: url, title: title, onNext: next)
-        }
+        let session = PlaySession(vodId: vodId,
+                                  vodName: fallbackName,
+                                  pic: currentPic,
+                                  playerId: src.playerId,
+                                  sourceIndex: sourceIndex,
+                                  episodes: src.episodes,
+                                  index: index)
+        PlayerHost.shared.play(session: session, startAt: startAt)
     }
 }
 
@@ -524,13 +554,14 @@ extension DetailViewController: UICollectionViewDataSource, UICollectionViewDele
         return cell
     }
 
-    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> CGSize {
         let w = collectionView.bounds.width
         let itemW = floor((w - 24) / 4)
         return CGSize(width: itemW, height: 40)
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        play(indexPath.item)
+        play(indexPath.item, startAt: 0)
     }
 }

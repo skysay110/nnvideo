@@ -1,33 +1,38 @@
 import UIKit
 
-/// 胶囊选择条的两种视觉：主分类（实心高亮 + 光晕）/ 次级筛选（描边淡填充）
+/// 胶囊选择条的两种视觉：主分类（品牌渐变填充 + 光晕）/ 次级筛选（玻璃描边）
 enum ChipStyle {
     case strong
     case soft
 }
 
-/// 横向滚动的胶囊选择条（主分类、筛选条件、播放源共用）
+/// 横向滚动的玻璃胶囊选择条（主分类、筛选条件、播放源共用）
 final class ChipBar: UIView {
-    private let scroll = UIScrollView()
-    private let stack = UIStackView()
-    private var buttons: [UIButton] = []
-    private var selectedIndex = 0
 
-    private let style: ChipStyle
     var onSelect: ((Int) -> Void)?
 
+    private(set) var selectedIndex = 0
+    private let style: ChipStyle
+    private let scroll = UIScrollView()
+    private let stack = UIStackView()
+    private var chips: [ChipPill] = []
+    private let fixedHeight: CGFloat
+
     var barHeight: CGFloat {
-        return style == .strong ? 34 : 30
+        return fixedHeight
     }
 
     init(style: ChipStyle = .strong) {
         self.style = style
+        self.fixedHeight = style == .strong ? 38 : 34
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
 
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceHorizontal = true
+        scroll.contentInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
 
@@ -38,87 +43,137 @@ final class ChipBar: UIView {
         scroll.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: barHeight),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor)
+
+            stack.topAnchor.constraint(equalTo: scroll.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.heightAnchor)
         ])
+
+        let hc = heightAnchor.constraint(equalToConstant: fixedHeight)
+        hc.priority = UILayoutPriority(750)
+        hc.isActive = true
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func setItems(_ titles: [String], selected: Int) {
-        for v in stack.arrangedSubviews {
-            stack.removeArrangedSubview(v)
-            v.removeFromSuperview()
-        }
-        buttons.removeAll()
+    override var intrinsicContentSize: CGSize {
+        return CGSize(width: UIView.noIntrinsicMetric, height: fixedHeight)
+    }
 
-        let capH: CGFloat = style == .strong ? 34 : 30
-        for (i, t) in titles.enumerated() {
-            let b = UIButton(type: .system)
-            b.setTitle(t, for: .normal)
-            b.titleLabel?.font = Theme.font(style == .strong ? 13.5 : 12.5)
-            b.layer.cornerRadius = capH / 2
-            b.layer.borderWidth = 1
-            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: style == .strong ? 15 : 12,
-                                               bottom: 0, right: style == .strong ? 15 : 12)
-            b.heightAnchor.constraint(equalToConstant: capH).isActive = true
-            b.tag = i
-            b.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
-            stack.addArrangedSubview(b)
-            buttons.append(b)
+    func setItems(_ items: [String], selected: Int = 0) {
+        for chip in chips {
+            stack.removeArrangedSubview(chip)
+            chip.removeFromSuperview()
         }
+        chips.removeAll()
 
-        selectedIndex = max(0, min(selected, max(0, titles.count - 1)))
-        styleAll()
+        for (i, title) in items.enumerated() {
+            let pill = ChipPill(title: title, soft: style == .soft)
+            pill.tag = i
+            pill.addTarget(self, action: #selector(tap(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(pill)
+            chips.append(pill)
+        }
+        selectedIndex = min(max(0, selected), max(0, items.count - 1))
+        for (i, chip) in chips.enumerated() {
+            chip.setOn(i == selectedIndex)
+        }
     }
 
     func select(_ index: Int) {
-        guard index >= 0, index < buttons.count else { return }
+        guard index >= 0, index < chips.count else { return }
         selectedIndex = index
-        styleAll()
-        layoutIfNeeded()
-        let b = buttons[index]
-        let rect = b.convert(b.bounds, to: scroll).insetBy(dx: -60, dy: 0)
+        for (i, chip) in chips.enumerated() {
+            chip.setOn(i == index)
+        }
+        let chip = chips[index]
+        let rect = chip.convert(chip.bounds, to: scroll).insetBy(dx: -24, dy: 0)
         scroll.scrollRectToVisible(rect, animated: true)
     }
 
-    private func styleAll() {
-        for (i, b) in buttons.enumerated() {
-            let on = (i == selectedIndex)
-            if style == .strong {
-                b.backgroundColor = on ? Theme.accent : UIColor(white: 1, alpha: 0.06)
-                b.layer.borderColor = (on ? Theme.accent : Theme.line).cgColor
-                b.setTitleColor(on ? .white : Theme.dim, for: .normal)
-                b.titleLabel?.font = Theme.font(13.5, on ? .semibold : .regular)
-                if on {
-                    Theme.glow(b, color: Theme.accent, radius: 8, opacity: 0.5)
-                } else {
-                    b.layer.shadowOpacity = 0
-                }
-            } else {
-                b.backgroundColor = on ? Theme.accent.withAlphaComponent(0.16) : UIColor(white: 1, alpha: 0.04)
-                b.layer.borderColor = (on ? Theme.accent.withAlphaComponent(0.75) : Theme.line).cgColor
-                b.setTitleColor(on ? Theme.accent : Theme.dim, for: .normal)
-                b.titleLabel?.font = Theme.font(12.5, on ? .semibold : .regular)
-                b.layer.shadowOpacity = 0
-            }
-        }
+    @objc private func tap(_ sender: ChipPill) {
+        guard sender.tag != selectedIndex else { return }
+        select(sender.tag)
+        onSelect?(sender.tag)
+    }
+}
+
+private final class ChipPill: UIButton {
+
+    private let grad = CAGradientLayer()
+    private let shine = CAGradientLayer()
+    private let soft: Bool
+
+    init(title: String, soft: Bool) {
+        self.soft = soft
+        super.init(frame: .zero)
+        setTitle(title, for: .normal)
+        titleLabel?.font = Theme.font(soft ? 12 : 13, soft ? .medium : .semibold)
+        layer.cornerCurve = .continuous
+        grad.cornerCurve = .continuous
+        shine.cornerCurve = .continuous
+        shine.colors = [UIColor(white: 1, alpha: 0.20).cgColor, UIColor(white: 1, alpha: 0).cgColor]
+        shine.startPoint = CGPoint(x: 0.5, y: 0)
+        shine.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.addSublayer(grad)
+        layer.addSublayer(shine)
+        contentEdgeInsets = UIEdgeInsets(top: 0, left: soft ? 13 : 16, bottom: 0, right: soft ? 13 : 16)
+        heightAnchor.constraint(equalToConstant: soft ? 30 : 34).isActive = true
+        setOn(false)
     }
 
-    @objc private func tapped(_ sender: UIButton) {
-        guard sender.tag != selectedIndex else { return }
-        selectedIndex = sender.tag
-        styleAll()
-        onSelect?(sender.tag)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let r = bounds.height / 2
+        grad.frame = bounds
+        grad.cornerRadius = r
+        shine.frame = bounds
+        shine.cornerRadius = r
+        layer.cornerRadius = r
+        CATransaction.commit()
+    }
+
+    func setOn(_ value: Bool) {
+        if value {
+            if soft {
+                grad.colors = [UIColor(red: 1.0, green: 0.22, blue: 0.42, alpha: 0.34).cgColor,
+                               UIColor(red: 0.62, green: 0.35, blue: 1.0, alpha: 0.28).cgColor]
+                layer.borderWidth = 0.8
+                layer.borderColor = UIColor(red: 1.0, green: 0.45, blue: 0.60, alpha: 0.72).cgColor
+                setTitleColor(.white, for: .normal)
+                layer.shadowOpacity = 0
+            } else {
+                grad.colors = [UIColor(red: 1.0, green: 0.26, blue: 0.42, alpha: 1).cgColor,
+                               UIColor(red: 0.86, green: 0.16, blue: 0.52, alpha: 1).cgColor]
+                layer.borderWidth = 0.8
+                layer.borderColor = UIColor(white: 1, alpha: 0.28).cgColor
+                setTitleColor(.white, for: .normal)
+                layer.shadowColor = UIColor(red: 1.0, green: 0.20, blue: 0.45, alpha: 1).cgColor
+                layer.shadowOpacity = 0.38
+                layer.shadowRadius = 10
+                layer.shadowOffset = CGSize(width: 0, height: 4)
+            }
+        } else {
+            grad.colors = [UIColor(white: 1, alpha: soft ? 0.075 : 0.085).cgColor,
+                           UIColor(white: 1, alpha: soft ? 0.045 : 0.055).cgColor]
+            layer.borderWidth = 0.6
+            layer.borderColor = UIColor(white: 1, alpha: soft ? 0.10 : 0.12).cgColor
+            setTitleColor(soft ? Theme.dim : UIColor(white: 1, alpha: 0.84), for: .normal)
+            layer.shadowOpacity = 0
+        }
     }
 }

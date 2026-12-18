@@ -1,5 +1,7 @@
 import UIKit
 import AVFoundation
+import AVKit
+import MediaPlayer
 
 /// 只负责承载 AVPlayerLayer 的视图
 final class PlayerLayerView: UIView {
@@ -7,52 +9,84 @@ final class PlayerLayerView: UIView {
     var playerLayer: AVPlayerLayer { return layer as! AVPlayerLayer }
 }
 
-/// 自定义全屏播放器：进度条、暂停/继续、倍速、下一集、缓冲提示、横竖屏自适应
+/// 全屏播放器：手势（双击暂停 / 横滑进度 / 左右竖滑亮度音量）、倍速、画中画、
+/// 进度记忆、自动连播、选集抽屉、弹幕、错误重试
 final class PlayerViewController: UIViewController {
 
-    var onNext: (() -> Void)?
+    // MARK: 数据
 
-    private var player: AVPlayer
-    private var item: AVPlayerItem
+    private var session: PlaySession
+    private var startAt: Double
+    private var currentURL: URL?
+    private var resolvedVia = ""
+    private var requestToken = 0
 
-    private let stage = PlayerLayerView()
-    private let topGrad = GradientView(colors: [UIColor(white: 0, alpha: 0.75), UIColor(white: 0, alpha: 0)])
-    private let bottomGrad = GradientView(colors: [UIColor(white: 0, alpha: 0), UIColor(white: 0, alpha: 0.88)])
-    private let topBar = UIView()
-    private let bottomBar = UIView()
+    // MARK: 播放内核
+
+    private let player = AVPlayer()
+    private let layerView = PlayerLayerView()
+    private let overlay = DanmakuOverlayView(frame: .zero)
+    private let spinner = UIActivityIndicatorView(style: .large)
+    private let bigPlay = UIImageView()
+    private let errorLabel = UILabel()
+    private var statusObservation: NSKeyValueObservation?
+    private var timeObserver: Any?
+    private var pip: AVPictureInPictureController?
+    private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 20, height: 20))
+
+    // MARK: 控件
+
+    private let topGlass = GlassView(tone: .dark, radius: 24)
+    private let bottomGlass = GlassView(tone: .dark, radius: 26)
     private let closeButton = UIButton(type: .system)
     private let titleLabel = UILabel()
-    private let playButton = UIButton(type: .system)
-    private let slider = UISlider()
+    private let subtitleLabel = UILabel()
+    private let danmakuToggle = UIButton(type: .system)
+    private let moreButton = UIButton(type: .system)
     private let currentLabel = UILabel()
-    private let durationLabel = UILabel()
-    private let speedButton = UIButton(type: .system)
+    private let totalLabel = UILabel()
+    private let slider = UISlider()
+    private let playButton = UIButton(type: .system)
+    private let prevButton = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
-    private let spinner = UIActivityIndicatorView(style: .large)
-    private let errorLabel = UILabel()
+    private let speedButton = UIButton(type: .system)
+    private let episodeButton = UIButton(type: .system)
+    private let danmakuBar = DanmakuInputBar()
+    private let hud = GlassView(tone: .dark, radius: 18)
+    private let hudLabel = UILabel()
 
-    private var timeObserver: Any?
-    private var statusObs: NSKeyValueObservation?
-    private var hideWork: DispatchWorkItem?
-    private var isScrubbing = false
+    private var bottomConstraint: NSLayoutConstraint?
+    private var danmakuBottom: NSLayoutConstraint?
+    private var hideTimer: Timer?
+    private var lastSave: Double = 0
+    private var lastVolumeFloat: Float?
+    private var controlsVisible = true
+    private var danmakuOn = true
+    private var isSeeking = false
+    private var seekStartTime: Double = 0
+    private var panMode = 0            // 0 无 1 进度 2 亮度 3 音量
+    private var panBase: CGFloat = 0
+    private var panBrightness: CGFloat = 0
+    private var panVolume: Float = 0
+
     private var speeds: [Float] = [1.0, 1.25, 1.5, 2.0, 0.75]
     private var speedIndex = 0
-    private var wantPlaying = true
 
-    init(url: URL, title: String) {
-        let it = AVPlayerItem(url: url)
-        self.item = it
-        self.player = AVPlayer(playerItem: it)
+    // MARK: 初始化
+
+    init(session: PlaySession, startAt: Double = 0) {
+        self.session = session
+        self.startAt = startAt
         super.init(nibName: nil, bundle: nil)
-        self.titleLabel.text = title
-        self.modalPresentationStyle = .fullScreen
+        modalPresentationCapturesStatusBarAppearance = true
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
+    // MARK: 生命周期
+
     override var prefersStatusBarHidden: Bool { return true }
     override var prefersHomeIndicatorAutoHidden: Bool { return true }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .allButUpsideDown }
@@ -60,243 +94,493 @@ final class PlayerViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        buildUI()
-        bindObservers()
-        player.play()
-        spinner.startAnimating()
-        scheduleAutoHide()
+        buildVideo()
+        buildTopBar()
+        buildBottomBar()
+        buildPanels()
+        bindPlayer()
+        danmakuOn = UserDefaults.standard.object(forKey: "nn.danmaku.on") as? Bool ?? true
+        overlay.isHidden = !danmakuOn
+        updateDanmakuButton()
+        loadCurrent()
+        observeKeys()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        overlay.setTopInset(view.safeAreaInsets.top + 62)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        saveHistory()
+        player.pause()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        scheduleHide()
     }
 
     deinit {
-        if let t = timeObserver {
-            player.removeTimeObserver(t)
+        hideTimer?.invalidate()
+        if let ob = timeObserver {
+            player.removeTimeObserver(ob)
         }
-        statusObs?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
-    // MARK: - 界面
+    // MARK: 搭建画面
 
-    private func buildUI() {
-        stage.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stage)
-        stage.playerLayer.player = player
-        stage.playerLayer.videoGravity = .resizeAspect
+    private func buildVideo() {
+        layerView.translatesAutoresizingMaskIntoConstraints = false
+        layerView.playerLayer.player = player
+        layerView.playerLayer.videoGravity = .resizeAspect
+        layerView.backgroundColor = .black
+        view.addSubview(layerView)
 
-        topGrad.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topGrad)
-        bottomGrad.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bottomGrad)
-
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topBar)
-
-        closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
-        closeButton.tintColor = .white
-        closeButton.backgroundColor = UIColor(white: 1, alpha: 0.14)
-        closeButton.layer.cornerRadius = 16
-        closeButton.addTarget(self, action: #selector(close), for: .touchUpInside)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(closeButton)
-
-        titleLabel.font = Theme.font(14.5, .semibold)
-        titleLabel.textColor = .white
-        titleLabel.numberOfLines = 1
-        titleLabel.lineBreakMode = .byTruncatingMiddle
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(titleLabel)
-
-        bottomBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bottomBar)
-
-        currentLabel.text = "00:00"
-        durationLabel.text = "--:--"
-        for lab in [currentLabel, durationLabel] {
-            lab.font = Theme.numFont(11, .medium)
-            lab.textColor = UIColor(white: 1, alpha: 0.78)
-            lab.textAlignment = .center
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.timeProvider = { [weak self] in
+            guard let self = self else { return 0 }
+            let t = self.player.currentTime().seconds
+            return t.isFinite ? t : 0
         }
-
-        slider.minimumTrackTintColor = Theme.accent
-        slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.22)
-        slider.thumbTintColor = .white
-        slider.addTarget(self, action: #selector(sliderDown), for: .touchDown)
-        slider.addTarget(self, action: #selector(sliderChanged), for: .valueChanged)
-        slider.addTarget(self, action: #selector(sliderUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-
-        playButton.tintColor = .white
-        playButton.setImage(UIImage(systemName: "pause.fill"), for: .normal)
-        playButton.addTarget(self, action: #selector(togglePlay), for: .touchUpInside)
-
-        speedButton.setTitle("倍速", for: .normal)
-        speedButton.setTitleColor(.white, for: .normal)
-        speedButton.titleLabel?.font = Theme.font(12, .semibold)
-        speedButton.backgroundColor = UIColor(white: 1, alpha: 0.14)
-        speedButton.layer.cornerRadius = 14
-        speedButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-        speedButton.addTarget(self, action: #selector(cycleSpeed), for: .touchUpInside)
-
-        nextButton.setTitle("下一集", for: .normal)
-        nextButton.setTitleColor(.white, for: .normal)
-        nextButton.titleLabel?.font = Theme.font(12, .semibold)
-        nextButton.backgroundColor = UIColor(white: 1, alpha: 0.14)
-        nextButton.layer.cornerRadius = 14
-        nextButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-        nextButton.addTarget(self, action: #selector(tapNext), for: .touchUpInside)
-        nextButton.isHidden = true
-
-        let row1 = UIStackView(arrangedSubviews: [currentLabel, slider, durationLabel])
-        row1.axis = .horizontal
-        row1.spacing = 8
-        row1.alignment = .center
-
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let row2 = UIStackView(arrangedSubviews: [playButton, speedButton, nextButton, spacer])
-        row2.axis = .horizontal
-        row2.spacing = 10
-        row2.alignment = .center
-
-        let col = UIStackView(arrangedSubviews: [row1, row2])
-        col.axis = .vertical
-        col.spacing = 12
-        col.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.addSubview(col)
+        view.addSubview(overlay)
 
         spinner.color = .white
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)
 
+        bigPlay.image = UIImage(systemName: "play.circle.fill")
+        bigPlay.tintColor = UIColor(white: 1, alpha: 0.90)
+        bigPlay.alpha = 0
+        bigPlay.isUserInteractionEnabled = false
+        bigPlay.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bigPlay)
+
+        errorLabel.textColor = UIColor(white: 1, alpha: 0.86)
         errorLabel.font = Theme.font(13)
-        errorLabel.textColor = UIColor(white: 1, alpha: 0.85)
-        errorLabel.textAlignment = .center
         errorLabel.numberOfLines = 0
+        errorLabel.textAlignment = .center
         errorLabel.isHidden = true
+        errorLabel.isUserInteractionEnabled = true
+        errorLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(retryTap)))
         errorLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(errorLabel)
 
-        let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            stage.topAnchor.constraint(equalTo: view.topAnchor),
-            stage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stage.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            layerView.topAnchor.constraint(equalTo: view.topAnchor),
+            layerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            layerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            layerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            topGrad.topAnchor.constraint(equalTo: view.topAnchor),
-            topGrad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topGrad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topGrad.heightAnchor.constraint(equalToConstant: 150),
-
-            bottomGrad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomGrad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bottomGrad.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomGrad.heightAnchor.constraint(equalToConstant: 190),
-
-            topBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 4),
-            topBar.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 12),
-            topBar.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
-            topBar.heightAnchor.constraint(equalToConstant: 40),
-
-            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 32),
-            closeButton.heightAnchor.constraint(equalToConstant: 32),
-
-            titleLabel.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 10),
-            titleLabel.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-
-            bottomBar.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 14),
-            bottomBar.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -14),
-            bottomBar.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8),
-            bottomBar.heightAnchor.constraint(equalToConstant: 92),
-
-            col.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
-            col.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
-            col.topAnchor.constraint(equalTo: bottomBar.topAnchor),
-            col.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
-
-            currentLabel.widthAnchor.constraint(equalToConstant: 46),
-            durationLabel.widthAnchor.constraint(equalToConstant: 46),
-
-            playButton.widthAnchor.constraint(equalToConstant: 34),
-            playButton.heightAnchor.constraint(equalToConstant: 34),
-            speedButton.heightAnchor.constraint(equalToConstant: 28),
-            nextButton.heightAnchor.constraint(equalToConstant: 28),
+            overlay.topAnchor.constraint(equalTo: view.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
-            errorLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bigPlay.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bigPlay.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            bigPlay.widthAnchor.constraint(equalToConstant: 76),
+            bigPlay.heightAnchor.constraint(equalToConstant: 76),
+
             errorLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            errorLabel.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -80)
+            errorLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 40),
+            errorLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -40)
         ])
 
-        let tap = UITapGestureRecognizer(target: self, action: #selector(onTapStage))
-        stage.addGestureRecognizer(tap)
+        let single = UITapGestureRecognizer(target: self, action: #selector(singleTap))
+        single.cancelsTouchesInView = false
+        single.delegate = self
+        view.addGestureRecognizer(single)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.cancelsTouchesInView = false
+        doubleTap.delegate = self
+        view.addGestureRecognizer(doubleTap)
+        single.require(toFail: doubleTap)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
     }
 
-    // MARK: - 播放状态
+    private func buildTopBar() {
+        topGlass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topGlass)
 
-    private func bindObservers() {
-        statusObs?.invalidate()
-        statusObs = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+        closeButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        closeButton.tintColor = .white
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
+        topGlass.content.addSubview(closeButton)
+
+        titleLabel.text = session.vodName
+        titleLabel.font = Theme.font(14, .semibold)
+        titleLabel.textColor = .white
+        titleLabel.numberOfLines = 1
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        topGlass.content.addSubview(titleLabel)
+
+        subtitleLabel.text = session.episodeName
+        subtitleLabel.font = Theme.font(10.5)
+        subtitleLabel.textColor = UIColor(white: 1, alpha: 0.55)
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        topGlass.content.addSubview(subtitleLabel)
+
+        danmakuToggle.setImage(UIImage(systemName: "text.bubble.fill"), for: .normal)
+        danmakuToggle.tintColor = .white
+        danmakuToggle.translatesAutoresizingMaskIntoConstraints = false
+        danmakuToggle.addTarget(self, action: #selector(toggleDanmaku), for: .touchUpInside)
+        topGlass.content.addSubview(danmakuToggle)
+
+        moreButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
+        moreButton.tintColor = .white
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.addTarget(self, action: #selector(moreTap), for: .touchUpInside)
+        topGlass.content.addSubview(moreButton)
+
+        NSLayoutConstraint.activate([
+            topGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            topGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            topGlass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            topGlass.heightAnchor.constraint(equalToConstant: 54),
+
+            closeButton.leadingAnchor.constraint(equalTo: topGlass.content.leadingAnchor, constant: 8),
+            closeButton.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 36),
+            closeButton.heightAnchor.constraint(equalToConstant: 36),
+
+            titleLabel.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 8),
+            titleLabel.topAnchor.constraint(equalTo: topGlass.content.topAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(equalTo: danmakuToggle.leadingAnchor, constant: -10),
+
+            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
+            subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+
+            danmakuToggle.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -4),
+            danmakuToggle.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
+            danmakuToggle.widthAnchor.constraint(equalToConstant: 36),
+            danmakuToggle.heightAnchor.constraint(equalToConstant: 36),
+
+            moreButton.trailingAnchor.constraint(equalTo: topGlass.content.trailingAnchor, constant: -8),
+            moreButton.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
+            moreButton.widthAnchor.constraint(equalToConstant: 36),
+            moreButton.heightAnchor.constraint(equalToConstant: 36)
+        ])
+    }
+
+    private func buildBottomBar() {
+        bottomGlass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomGlass)
+
+        currentLabel.text = "00:00"
+        currentLabel.font = Theme.numFont(11)
+        currentLabel.textColor = UIColor(white: 1, alpha: 0.86)
+        currentLabel.textAlignment = .left
+        currentLabel.translatesAutoresizingMaskIntoConstraints = false
+        bottomGlass.content.addSubview(currentLabel)
+
+        totalLabel.text = "00:00"
+        totalLabel.font = Theme.numFont(11)
+        totalLabel.textColor = UIColor(white: 1, alpha: 0.55)
+        totalLabel.textAlignment = .right
+        totalLabel.translatesAutoresizingMaskIntoConstraints = false
+        bottomGlass.content.addSubview(totalLabel)
+
+        slider.minimumTrackTintColor = Theme.accent
+        slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.20)
+        slider.setThumbImage(PlayerViewController.thumbImage(), for: .normal)
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.addTarget(self, action: #selector(sliderTouchDown), for: .touchDown)
+        slider.addTarget(self, action: #selector(sliderChanged), for: .valueChanged)
+        slider.addTarget(self, action: #selector(sliderTouchUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        bottomGlass.content.addSubview(slider)
+
+        styleIcon(prevButton, "backward.end.fill")
+        styleIcon(playButton, "play.fill")
+        styleIcon(nextButton, "forward.end.fill")
+        styleIcon(episodeButton, "list.bullet")
+
+        prevButton.addTarget(self, action: #selector(prevTap), for: .touchUpInside)
+        playButton.addTarget(self, action: #selector(playTap), for: .touchUpInside)
+        nextButton.addTarget(self, action: #selector(nextTap), for: .touchUpInside)
+        episodeButton.addTarget(self, action: #selector(episodeTap), for: .touchUpInside)
+
+        speedButton.setTitle("1.0x", for: .normal)
+        speedButton.titleLabel?.font = Theme.numFont(12, .semibold)
+        speedButton.setTitleColor(.white, for: .normal)
+        speedButton.translatesAutoresizingMaskIntoConstraints = false
+        speedButton.addTarget(self, action: #selector(speedTap), for: .touchUpInside)
+        bottomGlass.content.addSubview(speedButton)
+
+        let row = UIStackView(arrangedSubviews: [prevButton, playButton, nextButton,
+                                                 makeDanmakuShortcut(), speedButton, episodeButton])
+        row.axis = .horizontal
+        row.distribution = .equalSpacing
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        bottomGlass.content.addSubview(row)
+
+        NSLayoutConstraint.activate([
+            bottomGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            bottomGlass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            bottomGlass.heightAnchor.constraint(equalToConstant: 112),
+
+            currentLabel.leadingAnchor.constraint(equalTo: bottomGlass.content.leadingAnchor, constant: 16),
+            currentLabel.topAnchor.constraint(equalTo: bottomGlass.content.topAnchor, constant: 12),
+            currentLabel.widthAnchor.constraint(equalToConstant: 46),
+
+            totalLabel.trailingAnchor.constraint(equalTo: bottomGlass.content.trailingAnchor, constant: -16),
+            totalLabel.centerYAnchor.constraint(equalTo: currentLabel.centerYAnchor),
+            totalLabel.widthAnchor.constraint(equalToConstant: 46),
+
+            slider.leadingAnchor.constraint(equalTo: currentLabel.trailingAnchor, constant: 6),
+            slider.trailingAnchor.constraint(equalTo: totalLabel.leadingAnchor, constant: -6),
+            slider.centerYAnchor.constraint(equalTo: currentLabel.centerYAnchor),
+
+            row.leadingAnchor.constraint(equalTo: bottomGlass.content.leadingAnchor, constant: 22),
+            row.trailingAnchor.constraint(equalTo: bottomGlass.content.trailingAnchor, constant: -22),
+            row.bottomAnchor.constraint(equalTo: bottomGlass.content.bottomAnchor, constant: -12),
+            row.heightAnchor.constraint(equalToConstant: 38)
+        ])
+
+        let bc = bottomGlass.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+        bc.isActive = true
+        bottomConstraint = bc
+    }
+
+    private func makeDanmakuShortcut() -> UIButton {
+        let b = UIButton(type: .system)
+        b.setTitle("弹", for: .normal)
+        b.titleLabel?.font = Theme.font(13, .heavy)
+        b.setTitleColor(.white, for: .normal)
+        b.layer.borderWidth = 0.8
+        b.layer.borderColor = UIColor(white: 1, alpha: 0.30).cgColor
+        b.layer.cornerRadius = 12
+        b.layer.cornerCurve = .continuous
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        b.addTarget(self, action: #selector(toggleDanmaku), for: .touchUpInside)
+        danmakuShortcut = b
+        return b
+    }
+
+    private weak var danmakuShortcut: UIButton?
+
+    private func styleIcon(_ b: UIButton, _ name: String) {
+        if !name.isEmpty {
+            b.setImage(UIImage(systemName: name), for: .normal)
+            b.tintColor = .white
+        }
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.widthAnchor.constraint(equalToConstant: 38).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 38).isActive = true
+    }
+
+    private func buildPanels() {
+        danmakuBar.translatesAutoresizingMaskIntoConstraints = false
+        danmakuBar.alpha = 0
+        danmakuBar.onSend = { [weak self] text, hex in
+            self?.sendDanmaku(text, hex: hex)
+        }
+        view.addSubview(danmakuBar)
+
+        hud.translatesAutoresizingMaskIntoConstraints = false
+        hud.alpha = 0
+        hud.isUserInteractionEnabled = false
+        view.addSubview(hud)
+
+        hudLabel.font = Theme.numFont(13, .semibold)
+        hudLabel.textColor = .white
+        hudLabel.textAlignment = .center
+        hudLabel.translatesAutoresizingMaskIntoConstraints = false
+        hud.content.addSubview(hudLabel)
+
+        NSLayoutConstraint.activate([
+            danmakuBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            danmakuBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            danmakuBar.heightAnchor.constraint(equalToConstant: 48),
+
+            hud.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            hud.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 74),
+            hud.heightAnchor.constraint(equalToConstant: 34),
+            hud.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
+
+            hudLabel.leadingAnchor.constraint(equalTo: hud.content.leadingAnchor, constant: 14),
+            hudLabel.trailingAnchor.constraint(equalTo: hud.content.trailingAnchor, constant: -14),
+            hudLabel.centerYAnchor.constraint(equalTo: hud.content.centerYAnchor)
+        ])
+
+        let db = danmakuBar.bottomAnchor.constraint(equalTo: bottomGlass.topAnchor, constant: -6)
+        db.isActive = true
+        danmakuBottom = db
+
+        volumeView.alpha = 0.01
+        view.addSubview(volumeView)
+    }
+
+    // MARK: 播放内核绑定
+
+    private func bindPlayer() {
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+                                                     queue: .main) { [weak self] time in
             guard let self = self else { return }
-            switch it.status {
+            let t = time.seconds
+            if !self.isSeeking && t.isFinite {
+                self.updateTimeUI(t)
+            }
+            if self.controlsVisible {
+                self.scheduleHide()
+            }
+        }
+
+        NotificationCenter.default.addObserver(self, selector: #selector(didPlayToEnd),
+                                               name: .AVPlayerItemDidPlayToEndTime, object: nil)
+    }
+
+    private func observeKeys() {
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    // MARK: 载入
+
+    func load(session: PlaySession, startAt: Double = 0) {
+        self.session = session
+        self.startAt = startAt
+        titleLabel.text = session.vodName
+        subtitleLabel.text = session.episodeName
+        loadCurrent()
+    }
+
+    private func loadCurrent() {
+        guard session.index >= 0, session.index < session.episodes.count else {
+            showError("没有更多剧集")
+            return
+        }
+        requestToken += 1
+        let token = requestToken
+        let ep = session.episodes[session.index]
+
+        showError("")
+        spinner.startAnimating()
+        bigPlay.alpha = 0
+
+        PlayResolver.shared.resolve(playerId: session.playerId, epUrl: ep.url) { [weak self] url, via in
+            guard let self = self, token == self.requestToken else { return }
+            guard let url = url else {
+                self.spinner.stopAnimating()
+                self.showError("这个源暂时播不了\n\(via)\n点此重试")
+                return
+            }
+            self.currentURL = url
+            self.resolvedVia = via
+            self.startPlayback(url: url)
+        }
+
+        // 弹幕
+        overlay.load([])
+        DanmakuLoader.load(vodId: session.vodId, episode: session.index) { [weak self] items in
+            guard let self = self, token == self.requestToken else { return }
+            self.overlay.load(items)
+        }
+    }
+
+    private func startPlayback(url: URL) {
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 5
+        statusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] item, _ in
+            guard let self = self else { return }
+            switch item.status {
             case .readyToPlay:
                 self.spinner.stopAnimating()
-                self.errorLabel.isHidden = true
-                if self.wantPlaying { self.player.play() }
-                self.updateDuration()
+                self.showError("")
+                self.applyStartPosition()
             case .failed:
                 self.spinner.stopAnimating()
-                self.showError(it.error?.localizedDescription ?? "播放失败")
+                self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
             default:
                 break
             }
         }
-
-        if timeObserver == nil {
-            let interval = CMTime(seconds: 0.4, preferredTimescale: 600)
-            timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] t in
-                self?.tick(t)
-            }
-        }
-
-        NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(onEnded(_:)),
-                                               name: .AVPlayerItemDidPlayToEndTime,
-                                               object: item)
+        player.replaceCurrentItem(with: item)
+        player.play()
+        player.rate = speeds[speedIndex]
+        overlay.playing = true
+        updatePlayIcon()
+        scheduleHide()
+        setupPIP()
+        Log.write("player start host=\(url.host ?? "-") via=\(resolvedVia)")
     }
 
-    private func tick(_ t: CMTime) {
-        let sec = t.seconds
-        if !isScrubbing {
-            let dur = item.duration.seconds
-            if dur.isFinite && dur > 0 {
-                slider.maximumValue = Float(dur)
-                slider.value = Float(sec)
-                durationLabel.text = PlayerViewController.format(dur)
-            }
-            if sec.isFinite { currentLabel.text = PlayerViewController.format(sec) }
+    private func applyStartPosition() {
+        guard startAt > 1 else { return }
+        let target = CMTime(seconds: startAt, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            self?.overlay.resetCursor(to: self?.startAt ?? 0)
+        }
+        startAt = 0
+    }
+
+    // MARK: 播放控制
+
+    @objc private func playTap() {
+        if player.rate > 0 {
+            player.pause()
+            overlay.playing = false
+        } else {
+            player.play()
+            player.rate = speeds[speedIndex]
+            overlay.playing = true
         }
         updatePlayIcon()
-
-        if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
-            spinner.startAnimating()
-        } else if player.timeControlStatus == .playing {
-            spinner.stopAnimating()
-        }
+        scheduleHide()
     }
 
-    private func updateDuration() {
-        let dur = item.duration.seconds
-        if dur.isFinite && dur > 0 {
-            slider.maximumValue = Float(dur)
-            durationLabel.text = PlayerViewController.format(dur)
+    @objc private func prevTap() {
+        guard session.index > 0 else {
+            toast("已经是第一集")
+            return
+        }
+        jump(to: session.index - 1)
+    }
+
+    @objc private func nextTap() {
+        guard session.index + 1 < session.episodes.count else {
+            toast("已经是最后一集")
+            return
+        }
+        jump(to: session.index + 1)
+    }
+
+    private func jump(to index: Int) {
+        saveHistory()
+        session.index = index
+        startAt = 0
+        subtitleLabel.text = session.episodeName
+        loadCurrent()
+        toast(session.episodeName.isEmpty ? "第 \(index + 1) 集" : session.episodeName)
+    }
+
+    @objc private func didPlayToEnd() {
+        overlay.playing = false
+        if session.index + 1 < session.episodes.count {
+            jump(to: session.index + 1)
+        } else {
+            showControls()
+            bigPlay.alpha = 0
+            toast("已播放完最后一集")
         }
     }
 
@@ -305,147 +589,483 @@ final class PlayerViewController: UIViewController {
         playButton.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill"), for: .normal)
     }
 
-    private func showError(_ msg: String) {
-        errorLabel.text = "播放失败：\n\(msg)"
-        errorLabel.isHidden = false
-        showControls(autoHide: false)
-    }
-
-    // MARK: - 操作
-
-    @objc private func close() {
-        player.pause()
-        dismiss(animated: true, completion: nil)
-    }
-
-    @objc private func togglePlay() {
-        if player.rate > 0 {
-            wantPlaying = false
-            player.pause()
-        } else {
-            let dur = item.duration.seconds
-            let cur = player.currentTime().seconds
-            if dur.isFinite && cur >= dur - 0.4 {
-                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-            }
-            wantPlaying = true
-            player.rate = speeds[speedIndex]
+    private func updateTimeUI(_ t: Double) {
+        let d = player.currentItem?.duration.seconds ?? 0
+        let dur = d.isFinite ? max(0, d) : 0
+        currentLabel.text = Theme.duration(t)
+        totalLabel.text = Theme.duration(dur)
+        if dur > 0 {
+            slider.value = Float(min(1.0, max(0.0, t / dur)))
         }
-        updatePlayIcon()
-        scheduleAutoHide()
+        if t - lastSave > 5 || t < lastSave {
+            lastSave = t
+            saveHistory(position: t, duration: dur)
+        }
     }
 
-    @objc private func sliderDown() {
-        isScrubbing = true
-        hideWork?.cancel()
+    private func saveHistory() {
+        let t = player.currentTime().seconds
+        let d = player.currentItem?.duration.seconds ?? 0
+        guard t.isFinite, t > 0 else { return }
+        saveHistory(position: t, duration: d.isFinite ? d : 0)
+    }
+
+    private func saveHistory(position: Double, duration: Double) {
+        guard position > 1 else { return }
+        let rec = WatchRecord(vodId: session.vodId,
+                              vodName: session.vodName,
+                              pic: session.pic,
+                              playerId: session.playerId,
+                              sourceIndex: session.sourceIndex,
+                              index: session.index,
+                              episodeName: session.episodeName,
+                              position: position,
+                              duration: duration,
+                              updatedAt: Date().timeIntervalSince1970)
+        HistoryStore.shared.upsert(rec)
+    }
+
+    // MARK: 进度条
+
+    @objc private func sliderTouchDown() {
+        isSeeking = true
     }
 
     @objc private func sliderChanged() {
-        currentLabel.text = PlayerViewController.format(Double(slider.value))
+        let d = player.currentItem?.duration.seconds ?? 0
+        guard d.isFinite, d > 0 else { return }
+        currentLabel.text = Theme.duration(Double(slider.value) * d)
     }
 
-    @objc private func sliderUp() {
-        isScrubbing = false
-        let target = CMTime(seconds: Double(slider.value), preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        if wantPlaying { player.rate = speeds[speedIndex] }
-        scheduleAutoHide()
-    }
-
-    @objc private func cycleSpeed() {
-        speedIndex = (speedIndex + 1) % speeds.count
-        let s = speeds[speedIndex]
-        speedButton.setTitle(s == 1.0 ? "倍速" : String(format: "%gx", s), for: .normal)
-        if player.rate > 0 { player.rate = s }
-        scheduleAutoHide()
-    }
-
-    @objc private func tapNext() {
-        onNext?()
-    }
-
-    @objc private func onEnded(_ note: Notification) {
-        wantPlaying = false
-        updatePlayIcon()
-        showControls(autoHide: false)
-        if onNext != nil {
-            nextButton.isHidden = false
+    @objc private func sliderTouchUp() {
+        let d = player.currentItem?.duration.seconds ?? 0
+        if d.isFinite, d > 0 {
+            let target = Double(slider.value) * d
+            player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                self?.overlay.resetCursor(to: target)
+            }
         }
+        isSeeking = false
+        scheduleHide()
     }
 
-    @objc private func onTapStage() {
-        if bottomBar.alpha > 0.5 {
+    // MARK: 手势
+
+    @objc private func singleTap() {
+        if danmakuBar.isFirstResponder || danmakuBar.alpha > 0.5 {
+            hideDanmakuBar()
+            return
+        }
+        if controlsVisible {
             hideControls()
         } else {
             showControls()
         }
     }
 
-    // MARK: - 控制层显隐
-
-    private func showControls(autoHide: Bool = true) {
-        UIView.animate(withDuration: 0.2) {
-            self.topBar.alpha = 1
-            self.bottomBar.alpha = 1
-            self.topGrad.alpha = 1
-            self.bottomGrad.alpha = 1
-        }
-        hideWork?.cancel()
-        guard autoHide else { return }
-        scheduleAutoHide()
+    @objc private func doubleTap() {
+        playTap()
     }
 
-    private func scheduleAutoHide() {
-        hideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.hideControls()
+    @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        let p = g.translation(in: view)
+        switch g.state {
+        case .began:
+            if abs(p.x) > abs(p.y) {
+                panMode = 1
+                seekStartTime = player.currentTime().seconds
+                isSeeking = true
+            } else {
+                let location = g.location(in: view)
+                if location.x < view.bounds.width / 2 {
+                    panMode = 2
+                    panBrightness = UIScreen.main.brightness
+                } else {
+                    panMode = 3
+                    panVolume = currentVolume()
+                }
+            }
+        case .changed:
+            if panMode == 1 {
+                let d = player.currentItem?.duration.seconds ?? 0
+                if d.isFinite, d > 0 {
+                    let delta = Double(p.x / max(1, view.bounds.width)) * d * 0.6
+                    let target = min(d, max(0, seekStartTime + delta))
+                    currentLabel.text = Theme.duration(target)
+                    hudShow("\(Theme.duration(target)) / \(Theme.duration(d))")
+                }
+            } else if panMode == 2 {
+                let delta = -p.y / max(1, view.bounds.height)
+                UIScreen.main.brightness = min(1.0, max(0.02, panBrightness + delta))
+                hudShow("亮度 \(Int(UIScreen.main.brightness * 100))%")
+            } else if panMode == 3 {
+                let delta = Float(-p.y / max(1, view.bounds.height))
+                setVolume(min(1.0, max(0.0, panVolume + delta)))
+                hudShow("音量 \(Int(min(1, max(0, panVolume + delta)) * 100))%")
+            }
+        case .ended, .cancelled:
+            if panMode == 1 {
+                let d = player.currentItem?.duration.seconds ?? 0
+                if d.isFinite, d > 0 {
+                    let delta = Double(p.x / max(1, view.bounds.width)) * d * 0.6
+                    let target = min(d, max(0, seekStartTime + delta))
+                    player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                                toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                        self?.overlay.resetCursor(to: target)
+                    }
+                }
+                isSeeking = false
+            }
+            panMode = 0
+            hideHud()
+            scheduleHide()
+        default:
+            break
         }
-        hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
+    }
+
+    private func currentVolume() -> Float {
+        return AVAudioSession.sharedInstance().outputVolume
+    }
+
+    private func setVolume(_ v: Float) {
+        for sub in volumeView.subviews {
+            if let s = sub as? UISlider {
+                s.value = v
+                return
+            }
+        }
+    }
+
+    // MARK: 控制层显隐
+
+    private func showControls() {
+        controlsVisible = true
+        UIView.animate(withDuration: 0.24) {
+            self.topGlass.alpha = 1
+            self.bottomGlass.alpha = 1
+        }
+        if player.rate <= 0 {
+            bigPlay.alpha = 1
+        }
+        scheduleHide()
     }
 
     private func hideControls() {
-        guard !isScrubbing, errorLabel.isHidden else { return }
-        UIView.animate(withDuration: 0.25) {
-            self.topBar.alpha = 0
-            self.bottomBar.alpha = 0
-            self.topGrad.alpha = 0
-            self.bottomGrad.alpha = 0
+        controlsVisible = false
+        UIView.animate(withDuration: 0.24) {
+            self.topGlass.alpha = 0
+            self.bottomGlass.alpha = 0
+            self.bigPlay.alpha = 0
+        }
+        hideTimer?.invalidate()
+    }
+
+    private func scheduleHide() {
+        hideTimer?.invalidate()
+        guard player.rate > 0, danmakuBar.alpha < 0.5 else { return }
+        hideTimer = Timer.scheduledTimer(withTimeInterval: 4.5, repeats: false) { [weak self] _ in
+            self?.hideControls()
         }
     }
 
-    // MARK: - 换集
-
-    func replace(url: URL, title: String) {
-        let newItem = AVPlayerItem(url: url)
-        item = newItem
-        player.replaceCurrentItem(with: newItem)
-        titleLabel.text = title
-        slider.value = 0
-        slider.maximumValue = 1
-        currentLabel.text = "00:00"
-        durationLabel.text = "--:--"
-        errorLabel.isHidden = true
-        nextButton.isHidden = true
-        wantPlaying = true
-        bindObservers()
-        player.rate = speeds[speedIndex]
-        spinner.startAnimating()
-        showControls()
-        updatePlayIcon()
+    private func hudShow(_ text: String) {
+        hudLabel.text = text
+        hud.alpha = 1
     }
 
-    func setNextEnabled(_ enabled: Bool) {
-        onNext = enabled ? onNext : nil
-        nextButton.isHidden = !enabled
-    }
-
-    static func format(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "--:--" }
-        let s = Int(seconds.rounded())
-        if s >= 3600 {
-            return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    private func hideHud() {
+        UIView.animate(withDuration: 0.3) {
+            self.hud.alpha = 0
         }
-        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
+    private func toast(_ text: String) {
+        hudLabel.text = text
+        hud.alpha = 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            self?.hideHud()
+        }
+    }
+
+    private func showError(_ text: String) {
+        if text.isEmpty {
+            errorLabel.isHidden = true
+            return
+        }
+        errorLabel.text = text
+        errorLabel.isHidden = false
+    }
+
+    @objc private func retryTap() {
+        loadCurrent()
+    }
+
+    // MARK: 弹幕
+
+    @objc private func toggleDanmaku() {
+        danmakuOn.toggle()
+        UserDefaults.standard.set(danmakuOn, forKey: "nn.danmaku.on")
+        overlay.isHidden = !danmakuOn
+        overlay.playing = danmakuOn
+        updateDanmakuButton()
+        toast(danmakuOn ? "弹幕已开启" : "弹幕已关闭")
+        if danmakuOn {
+            showDanmakuBar()
+        } else {
+            hideDanmakuBar()
+        }
+    }
+
+    private func updateDanmakuButton() {
+        danmakuToggle.tintColor = danmakuOn ? .white : UIColor(white: 1, alpha: 0.35)
+        danmakuShortcut?.alpha = danmakuOn ? 1.0 : 0.45
+        danmakuShortcut?.layer.borderColor = (danmakuOn ? UIColor(white: 1, alpha: 0.30)
+            : UIColor(white: 1, alpha: 0.12)).cgColor
+    }
+
+    private func showDanmakuBar() {
+        danmakuBar.alpha = 1
+        danmakuBar.focus()
+    }
+
+    private func hideDanmakuBar() {
+        danmakuBar.alpha = 0
+    }
+
+    private func sendDanmaku(_ text: String, hex: String) {
+        let t = player.currentTime().seconds
+        let item = DanmakuItem(text: text,
+                               hex: hex,
+                               type: 0,
+                               time: t.isFinite ? max(0, t) : 0,
+                               local: true)
+        DanmakuStore.shared.add(vodId: session.vodId, episode: session.index, item: item)
+        overlay.send(item)
+        toast("弹幕已发送")
+        hideDanmakuBar()
+    }
+
+    // MARK: 菜单
+
+    @objc private func speedTap() {
+        speedIndex = (speedIndex + 1) % speeds.count
+        let s = speeds[speedIndex]
+        player.rate = s
+        speedButton.setTitle(String(format: "%.2gx", s), for: .normal)
+        overlay.speedFactor = CGFloat(s)
+        toast("\(String(format: "%.2g", s)) 倍速")
+    }
+
+    @objc private func moreTap() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+
+        sheet.addAction(UIAlertAction(title: danmakuOn ? "关闭弹幕" : "开启弹幕", style: .default) { [weak self] _ in
+            self?.toggleDanmaku()
+        })
+        sheet.addAction(UIAlertAction(title: "发一条弹幕", style: .default) { [weak self] _ in
+            self?.showDanmakuBar()
+        })
+        sheet.addAction(UIAlertAction(title: "弹幕字号：\(Int(overlay.fontSize))", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let next = self.overlay.fontSize >= 19 ? 13 : self.overlay.fontSize + 2
+            self.overlay.fontSize = next
+            self.toast("弹幕字号 \(Int(next))")
+        })
+        sheet.addAction(UIAlertAction(title: "弹幕速度", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            self.overlay.speedFactor = self.overlay.speedFactor >= 1.8 ? 0.8 : self.overlay.speedFactor + 0.4
+            self.toast("弹幕速度 \(String(format: "%.1f", self.overlay.speedFactor))x")
+        })
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            sheet.addAction(UIAlertAction(title: "画中画", style: .default) { [weak self] _ in
+                self?.startPIP()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "选集", style: .default) { [weak self] _ in
+            self?.episodeTap()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = moreButton
+            pop.sourceRect = moreButton.bounds
+        }
+        present(sheet, animated: true, completion: nil)
+    }
+
+    @objc private func episodeTap() {
+        let sheet = EpisodeSheetViewController(episodes: session.episodes, current: session.index)
+        sheet.onPick = { [weak self] idx in
+            guard let self = self else { return }
+            self.jump(to: idx)
+        }
+        sheet.modalPresentationStyle = .pageSheet
+        present(sheet, animated: true, completion: nil)
+    }
+
+    // MARK: 画中画
+
+    private func setupPIP() {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        if pip == nil {
+            pip = AVPictureInPictureController(playerLayer: layerView.playerLayer)
+            if #available(iOS 14.2, *) {
+                pip?.canStartPictureInPictureAutomaticallyFromInline = true
+            }
+        }
+    }
+
+    private func startPIP() {
+        guard let pip = pip else {
+            toast("当前设备不支持画中画")
+            return
+        }
+        if pip.isPictureInPictureActive {
+            pip.stopPictureInPicture()
+        } else {
+            pip.startPictureInPicture()
+        }
+    }
+
+    // MARK: 键盘
+
+    @objc private func keyboardWillChange(_ note: Notification) {
+        guard danmakuBar.alpha > 0.5 else { return }
+        guard let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        let overlap = max(0, view.bounds.maxY - view.convert(frame, from: nil).minY)
+        bottomConstraint?.constant = -8 - max(0, overlap - view.safeAreaInsets.bottom) - 54
+        UIView.animate(withDuration: 0.24) {
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func keyboardWillHide() {
+        bottomConstraint?.constant = -8
+        UIView.animate(withDuration: 0.24) {
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func closeTap() {
+        saveHistory()
+        player.pause()
+        dismiss(animated: true, completion: nil)
+    }
+
+    static func thumbImage() -> UIImage {
+        let size = CGSize(width: 14, height: 14)
+        UIGraphicsBeginImageContextWithOptions(size, false, 0)
+        let ctx = UIGraphicsGetCurrentContext()
+        ctx?.setFillColor(UIColor.white.cgColor)
+        ctx?.fillEllipse(in: CGRect(x: 1, y: 1, width: 12, height: 12))
+        ctx?.setFillColor(Theme.accent.cgColor)
+        ctx?.fillEllipse(in: CGRect(x: 4, y: 4, width: 6, height: 6))
+        let img = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+        return img ?? UIImage()
+    }
+}
+
+// MARK: - 手势过滤（避免吃掉控件区的点击/拖动）
+
+extension PlayerViewController: UIGestureRecognizerDelegate {
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let p = touch.location(in: view)
+        if topGlass.frame.contains(p) { return false }
+        if bottomGlass.frame.contains(p) { return false }
+        if danmakuBar.alpha > 0.5 && danmakuBar.frame.contains(p) { return false }
+        return true
+    }
+}
+
+// MARK: - 选集抽屉
+
+final class EpisodeSheetViewController: UIViewController {
+
+    var onPick: ((Int) -> Void)?
+
+    private let episodes: [Episode]
+    private let current: Int
+    private let table = UITableView(frame: .zero, style: .plain)
+    private let titleLabel = UILabel()
+    private let closeButton = UIButton(type: .system)
+
+    init(episodes: [Episode], current: Int) {
+        self.episodes = episodes
+        self.current = current
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Theme.bg
+        view.layer.cornerRadius = 24
+        view.layer.cornerCurve = .continuous
+
+        titleLabel.text = "选集 · 共 \(episodes.count) 集"
+        titleLabel.font = Theme.font(15, .semibold)
+        titleLabel.textColor = Theme.txt
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(titleLabel)
+
+        closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
+        closeButton.tintColor = Theme.dim
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
+        view.addSubview(closeButton)
+
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = 50
+        table.register(EpisodeRowCell.self, forCellReuseIdentifier: EpisodeRowCell.reuseID)
+        table.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(table)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
+
+            closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 32),
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
+
+            table.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+    }
+
+    @objc private func closeTap() {
+        dismiss(animated: true, completion: nil)
+    }
+}
+
+extension EpisodeSheetViewController: UITableViewDataSource, UITableViewDelegate {
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return episodes.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: EpisodeRowCell.reuseID, for: indexPath) as! EpisodeRowCell
+        var name = episodes[indexPath.row].name
+        if name.isEmpty { name = "第 \(indexPath.row + 1) 集" }
+        cell.bind(name, current: indexPath.row == current)
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        onPick?(indexPath.row)
+        dismiss(animated: true, completion: nil)
     }
 }
