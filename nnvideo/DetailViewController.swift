@@ -907,12 +907,11 @@ final class DetailViewController: UIViewController {
             Log.write("audio session err: \(error.localizedDescription)")
         }
 
-        if let p = inlinePlayer {
-            p.load(session: session, startAt: startAt)
-            if p.parent == nil { attachInline(p) }
-            showPlayerBox(true)
-            setStatus("正在解析线路…")
-            return
+        if let old = inlinePlayer {
+            detachInline(old)
+            old.view.removeFromSuperview()
+            if old.parent === self { old.removeFromParent() }
+            inlinePlayer = nil
         }
 
         let p = PlayerViewController(session: session, startAt: startAt)
@@ -982,30 +981,35 @@ final class DetailViewController: UIViewController {
 
     /// 内嵌 ↔ 全屏
 
-    /// 内嵌 ↔ 全屏
+    /// 内嵌 ↔ 全屏（独立横屏容器，带常驻关闭按钮）
     private func toggleFullscreen(_ p: PlayerViewController) {
-        if p.presentingViewController != nil {
-            p.isTransitioning = true
-            p.dismiss(animated: true) { [weak self] in
-                guard let self = self else { return }
-                self.attachInline(p)
-                self.showPlayerBox(true)
-            }
+        if let host = p.parent as? PlayerFullscreenController {
+            host.requestClose()
             return
         }
         detachInline(p)
         p.mode = .fullscreen
-        p.applyMode()
-        p.modalPresentationStyle = .fullScreen
-        p.modalTransitionStyle = .crossDissolve
-        present(p, animated: true) {
-            p.isTransitioning = false
-            p.applyMode()
+        let host = PlayerFullscreenController(player: p)
+        host.onClose = { [weak self, weak host] player in
+            guard let self = self else { return }
+            AppOrientation.lock(.portrait)
+            if player.parent != nil {
+                player.willMove(toParent: nil)
+                player.removeFromParent()
+            }
+            host?.dismiss(animated: true) {
+                self.attachInline(player)
+                self.showPlayerBox(true)
+            }
         }
+        present(host, animated: true, completion: nil)
     }
-
     /// 收起播放器
     private func closePlayer(_ p: PlayerViewController) {
+        if let host = p.parent as? PlayerFullscreenController {
+            host.requestClose()
+            return
+        }
         if p.presentingViewController != nil {
             p.isTransitioning = true
             p.dismiss(animated: true) { [weak self] in
