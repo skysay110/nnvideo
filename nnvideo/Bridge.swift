@@ -8,6 +8,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
     let base = "https://ccc.chaojichaojichanga.com:35620"
     private let queue = DispatchQueue(label: "nn.net", qos: .userInitiated)
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.urlCache = nil
+        c.timeoutIntervalForRequest = 25
+        return URLSession(configuration: c)
+    }()
 
     /// 启动日志，写到 App 的 Documents/nn.log
     static func log(_ text: String) {
@@ -30,6 +37,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             Bridge.log("页面脚本已运行")
             return
         }
+        if body.hasPrefix("LOG|") {
+            Bridge.log("js: " + String(body.dropFirst(4)))
+            return
+        }
         queue.async { [weak self] in
             guard let self = self else { return }
             if body.hasPrefix("RAW|") {
@@ -49,13 +60,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private func fetchAPI(path: String) {
         guard let url = URL(string: base + path) else { return fail("bad url") }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 25
+        req.timeoutInterval = 15
         req.setValue("1.7.0", forHTTPHeaderField: "v")
         req.setValue("ios", forHTTPHeaderField: "p")
         req.setValue("com.fei.sdf.hdhsj", forHTTPHeaderField: "pkg")
         req.setValue("prince/1.7.0", forHTTPHeaderField: "User-Agent")
 
-        guard let body = sendSync(req), !body.isEmpty else { return fail("network") }
+        guard let body = sendSync(req, wait: 18), !body.isEmpty else { return fail("network") }
         guard let text = String(data: body, encoding: .utf8) else { return fail("empty") }
         guard let plain = Crypto.decrypt(base64: text, path: path), !plain.isEmpty else {
             return fail("decrypt")
@@ -68,22 +79,29 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private func fetchRaw(url: String, userAgent: String) {
         guard let target = URL(string: url) else { return fail("bad url") }
         var req = URLRequest(url: target)
-        req.timeoutInterval = 20
+        req.timeoutInterval = 6                 // 解析服务器连不上时快速放弃，交给备用线路
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
-        guard let body = sendSync(req) else { return fail("network") }
+        guard let body = sendSync(req, wait: 8) else {
+            Bridge.log("raw timeout: " + (URL(string: url)?.host ?? "?"))
+            return fail("timeout")
+        }
+        // 只有查询参数里带 id/url 的解析接口才有意义，这里不关心具体内容
         deliver(body)
     }
 
-    /// 同步请求（后台队列里调用）
-    private func sendSync(_ req: URLRequest) -> Data? {
+    /// 同步请求（后台队列里调用）：超时用信号量硬切，避免死等
+    private func sendSync(_ req: URLRequest, wait: Double) -> Data? {
         let sem = DispatchSemaphore(value: 0)
         var result: Data?
-        let task = URLSession.shared.dataTask(with: req) { data, _, _ in
+        let task = session.dataTask(with: req) { data, _, _ in
             result = data
             sem.signal()
         }
         task.resume()
-        _ = sem.wait(timeout: .now() + 30)
+        if sem.wait(timeout: .now() + wait) == .timedOut {
+            task.cancel()
+            return nil
+        }
         return result
     }
 

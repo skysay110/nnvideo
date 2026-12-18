@@ -90,15 +90,17 @@ header{position:sticky;top:0;z-index:20;background:rgba(12,12,17,.94);-webkit-ba
 <script>
 /* ---------- 原生桥（串行队列，避免并发错位） ---------- */
 var chain = Promise.resolve(), waiter = null;
-function api(path){
+function send(path, raw){
   var p = chain.then(function(){ return new Promise(function(ok, err){
-    waiter = {ok: ok, err: err};
+    waiter = {ok: ok, err: err, raw: raw};
     try { window.webkit.messageHandlers.nn.postMessage(path); }
     catch(e){ waiter = null; err(e); }
   }); });
   chain = p.catch(function(){});
   return p;
 }
+function api(path){ return send(path, false); }              // 加密接口：返回 JSON 对象
+function rawText(req){ return send('RAW|' + req, true); }    // 解析接口：返回原始文本
 function b64str(b64){
   var bin = atob(b64), u = new Uint8Array(bin.length);
   for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
@@ -106,7 +108,9 @@ function b64str(b64){
 }
 window.__nn_done = function(b64){
   var w = waiter; waiter = null; if (!w) return;
-  try { w.ok(JSON.parse(b64str(b64))); } catch(e){ w.err(e); }
+  var text = b64str(b64);
+  if (w.raw) { w.ok(text); return; }
+  try { w.ok(JSON.parse(text)); } catch(e){ w.err(e); }
 };
 window.__nn_fail = function(msg){
   var w = waiter; waiter = null; if (!w) return;
@@ -118,6 +122,7 @@ function log(s){
   LOG.push(s); if (LOG.length > 40) LOG.shift();
   var el = document.getElementById('log');
   el.textContent = LOG.join('\n');
+  try { window.webkit.messageHandlers.nn.postMessage('LOG|' + s); } catch(e){}
 }
 try { window.webkit.messageHandlers.nn.postMessage('BOOT'); } catch(e){}
 document.addEventListener('dblclick', function(){
@@ -295,6 +300,7 @@ function renderEps(){
     n.onclick = function(){ playEp(Number(n.dataset.i)); };
   });
 }
+var playSeq = 0, retries = 0, tipTimer = null;
 function playEp(i){
   if (!S.src || !S.src.episodes || !S.src.episodes[i]) return;
   S.epIdx = i;
@@ -302,17 +308,37 @@ function playEp(i){
   renderEps();
   el('pname').textContent = (S.detail && S.detail.vod_name ? S.detail.vod_name + ' · ' : '') + (e.name || ('第' + (i + 1) + '集'));
   el('player').classList.add('show');
+  retries = 0;
+  startPlay(e);
+}
+
+function startPlay(e){
+  var seq = ++playSeq;
   var v = el('v');
-  v.src = '';
-  setTip('正在解析播放地址…');
-  resolvePlayUrl(S.src.player_id, e.url).then(function(u){
-    setTip('');
-    v.src = u;
-    v.play().catch(function(err){ setTip('播放失败：' + err.message); });
+  try { v.pause(); v.removeAttribute('src'); v.load(); } catch(err){}
+  setTip('正在解析播放地址…', 0);
+  resolvePlayUrl(S.src.player_id, e.url).then(function(r){
+    if (seq !== playSeq) return;
+    log('play via ' + r.via + (r.fallback ? ' (fallback)' : ''));
+    v.src = r.url;
+    if (r.fallback){
+      setTip('「' + srcLabel(S.src.player_id) + '」线路连不上，已自动走备用线路播放', 4000);
+    } else {
+      setTip('', 0);
+    }
+    v.play().catch(function(){ /* 需要用户点一下播放键，不提示错误 */ });
   }).catch(function(err){
+    if (seq !== playSeq) return;
     log('resolve: ' + err.message);
-    setTip('这个源暂时播不了（' + err.message + '），点上方的播放源换一个试试');
+    setTip('这个源暂时播不了（' + err.message + '），点左上角返回换个源试试', 0);
   });
+}
+
+/* 播放报错时自动重新解析（备用线路的地址带时效，重新取一次）
+   （视频元素事件在脚本末尾统一绑定） */
+
+function srcLabel(pid){
+  return pid === 'madou' ? '牛牛视频' : (pid === 'nnzy10' ? '瓜田' : pid);
 }
 
 /* 从任意响应文本里挖出 m3u8 / mp4 地址 */
@@ -345,31 +371,84 @@ async function loadConfig(){
   S.cfg = (r && r.data) || {};
   return S.cfg;
 }
-
-/* 把 episode 标识交给对应 player 的解析接口，拿到真实播放地址 */
-async function resolvePlayUrl(playerId, raw){
-  var u = raw || '';
-  if (/\.(mp4|m3u8)(\?|$)/i.test(u)) return u;
-  var cfg;
-  try { cfg = await loadConfig(); } catch(e){ return u; }
+function parserOf(cfg, pid){
   var list = (cfg && cfg.parser) || [];
-  var p = null;
-  for (var i = 0; i < list.length; i++) if (list[i].player_id === playerId){ p = list[i]; break; }
-  if (!p || !p.url) return u;
-  if (p.enable === 0 || p.enable === '0') throw new Error('该源已停用');
-  var tpl = p.url;
-  var target = tpl.indexOf('%s') >= 0 ? tpl.replace('%s', encodeURIComponent(u)) : tpl + u;
-  var ua = (p.headers && p.headers[0] && p.headers[0].value) || '';
-  var txt = b64str(await api('RAW|' + target + '|' + ua));
-  var found = extractUrl(txt);
-  if (!found) throw new Error('解析无地址');
-  return found;
+  for (var i = 0; i < list.length; i++) if (list[i].player_id === pid) return list[i];
+  return null;
+}
+function fillTpl(p, val){
+  return p.url.indexOf('%s') >= 0 ? p.url.replace('%s', val) : p.url + val;
+}
+function uaOf(p){
+  var h = (p && p.headers) || [];
+  for (var i = 0; i < h.length; i++) if (String(h[i].key || '').toLowerCase() === 'user-agent') return h[i].value || '';
+  return '';
+}
+async function tryParse(target, ua){
+  var txt = await rawText(target + '|' + (ua || ''));
+  var u = extractUrl(txt);
+  if (!u) throw new Error('没返回地址');
+  return u;
 }
 
-function setTip(msg){
+/* 解析链：源自己的解析器（牛牛视频 => madou） → 吃瓜专用线路(cg) → 牛牛资源(thzy, 取数字部分) */
+async function resolvePlayUrl(playerId, epUrl){
+  var raw = String(epUrl || '');
+  if (/^https?:\/\//i.test(raw) && /\.(m3u8|mp4)(\?|$)/i.test(raw)) return {url: raw, via: playerId, fallback: false};
+  var cfg = null;
+  try { cfg = await loadConfig(); } catch(e){ log('config: ' + e.message); }
+  var errs = [];
+
+  // 1) 首选：该源自己的解析接口
+  var p = parserOf(cfg, playerId);
+  if (p && p.url && p.enable !== 0 && p.enable !== '0'){
+    var t0 = Date.now();
+    try {
+      var u1 = await tryParse(fillTpl(p, raw), uaOf(p));
+      log((p.player_name || playerId) + ' ' + (Date.now() - t0) + 'ms ok');
+      return {url: u1, via: (p.player_name || playerId), fallback: false};
+    } catch(e){
+      errs.push((p.player_name || playerId) + ' ' + e.message);
+      log((p.player_name || playerId) + ' fail: ' + e.message);
+    }
+  }
+
+  // 2) 备用：吃瓜专用 cg 线路（51cg 的完整标识原样传）
+  if (/_51cg$/.test(raw)){
+    var cg = (cfg && cfg.src4 && cfg.src4.yUrl) || 'http://116.211.150.40:5231/cg/jx.php?id=';
+    try {
+      var u2 = await tryParse(cg + raw, '');
+      return {url: u2, via: '备用·吃瓜线路', fallback: true};
+    } catch(e){
+      errs.push('备用·吃瓜线路 ' + e.message);
+      log('cg fail: ' + e.message);
+    }
+  }
+
+  // 3) 备用：牛牛资源 thzy（只认数字，取标识开头的一串数字）
+  var m = raw.match(/^\d+/);
+  if (m){
+    var t = parserOf(cfg, 'thzy');
+    var tpl = (t && t.url) || 'http://91.110.167.179:856/jx/thz.php?id=%s';
+    var ua = (t && uaOf(t)) || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+    try {
+      var u3 = await tryParse(tpl.replace('%s', m[0]), ua);
+      return {url: u3, via: '备用·牛牛资源', fallback: true};
+    } catch(e){
+      errs.push('备用·牛牛资源 ' + e.message);
+      log('thzy fail: ' + e.message);
+    }
+  }
+
+  throw new Error(errs.join('；') || '无可用线路');
+}
+
+function setTip(msg, ms){
   var t = el('tip');
   t.textContent = msg || '';
   t.style.display = msg ? 'block' : 'none';
+  if (tipTimer){ clearTimeout(tipTimer); tipTimer = null; }
+  if (msg && ms > 0){ tipTimer = setTimeout(function(){ t.style.display = 'none'; }, ms); }
 }
 
 function closePlayer(){
@@ -381,6 +460,31 @@ function stepEp(d){
   if (!S.src || !S.src.episodes || n < 0 || n >= S.src.episodes.length) return;
   playEp(n);
 }
+
+/* 视频播放报错 → 自动重新解析（备用线路的地址带时效，重新取一次） */
+(function(){
+  var v = el('v');
+  v.addEventListener('error', function(){
+    if (!S.src) return;
+    if (!v.getAttribute('src')) return;      // 刚清空地址时的误触发不算
+    var ep = S.src.episodes[S.epIdx];
+    if (!ep) return;
+    if (retries >= 2){ setTip('这个源视频加载失败，点左上角返回换个源试试', 0); return; }
+    retries++;
+    log('video error, retry ' + retries);
+    var seq = playSeq;
+    setTimeout(function(){
+      if (seq !== playSeq) return;
+      setTip('播放中断，正在重新解析…', 0);
+      resolvePlayUrl(S.src.player_id, ep.url).then(function(r){
+        if (seq !== playSeq) return;
+        setTip('', 0);
+        el('v').src = r.url;
+        el('v').play().catch(function(){});
+      }).catch(function(e){ log('retry fail: ' + e.message); setTip('还是播不了：' + e.message, 0); });
+    }, 700);
+  });
+})();
 
 /* ---------- 翻页 ---------- */
 el('prev').onclick = function(){ if (S.page > 1){ S.page--; el('grid').innerHTML = '<div class="loading">加载中…</div>'; loadList(); } };
