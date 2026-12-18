@@ -30,6 +30,28 @@ enum Session {
 
     static var isLoggedIn: Bool { return !(token ?? "").isEmpty }
 
+    /// 设备号：接口要求带一个稳定的设备标识
+    static var deviceId: String {
+        let key = "nn.device"
+        if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
+        let v = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        UserDefaults.standard.set(v, forKey: key)
+        return v
+    }
+
+    /// 与安卓版一致的公共请求头（p=android / pkg=真实包名 / d=设备号）
+    static func commonHeaders() -> [String: String] {
+        return [
+            "v": "1.7.0",
+            "p": "android",
+            "pkg": "com.sexy.goddess",
+            "User-Agent": "prince/1.7.0",
+            "d": deviceId,
+            "product": "android",
+            "os": "android"
+        ]
+    }
+
     static func clear() {
         token = nil
         username = nil
@@ -67,10 +89,10 @@ enum Session {
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
-        req.setValue("1.7.0", forHTTPHeaderField: "v")
-        req.setValue("ios", forHTTPHeaderField: "p")
-        req.setValue("com.fei.sdf.hdhsj", forHTTPHeaderField: "pkg")
-        req.setValue("prince/1.7.0", forHTTPHeaderField: "User-Agent")
+        for (k, v) in Session.commonHeaders() {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let token = Session.token { req.setValue(token, forHTTPHeaderField: "t") }
 
         URLSession.shared.dataTask(with: req) { data, _, err in
             func done(_ ok: Bool, _ msg: String) {
@@ -98,15 +120,20 @@ enum Session {
             let msg = API.text(obj["msg"])
 
             var token = API.text(obj["token"])
+            var nick = ""
             if token.isEmpty { token = API.text(obj["access_token"]) }
             if let d = obj["data"] as? [String: Any] {
                 if token.isEmpty { token = API.text(d["token"]) }
                 if token.isEmpty { token = API.text(d["access_token"]) }
+                if let u = d["user"] as? [String: Any] {
+                    nick = API.text(u["user_nick_name"])
+                    if nick.isEmpty { nick = API.text(u["user_phone"]) }
+                }
             }
 
             if status == 0 || !token.isEmpty {
                 Session.token = token
-                Session.username = user
+                Session.username = nick.isEmpty ? user : nick
                 Log.write("login ok user=\(user) tokenLen=\(token.count)")
                 done(true, msg.isEmpty ? "登录成功" : msg)
             } else {
