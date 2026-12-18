@@ -48,6 +48,7 @@ final class DetailViewController: UIViewController {
     private var inlinePlayer: PlayerViewController?
     private var playerHeightC: NSLayoutConstraint?
     private var playerVisible = false
+    private var didAutoPlay = false
 
     init(vodId: String, fallbackName: String = "", fallbackPic: String = "") {
         self.vodId = vodId
@@ -75,6 +76,7 @@ final class DetailViewController: UIViewController {
     private func buildChrome() {
         scroll.alwaysBounceVertical = true
         scroll.showsVerticalScrollIndicator = false
+        scroll.contentInsetAdjustmentBehavior = .never
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
 
@@ -149,7 +151,7 @@ final class DetailViewController: UIViewController {
         let ph = playerBox.heightAnchor.constraint(equalToConstant: 0)
         playerHeightC = ph
         NSLayoutConstraint.activate([
-            playerBox.topAnchor.constraint(equalTo: view.topAnchor),
+            playerBox.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             playerBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             playerBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ph
@@ -456,6 +458,24 @@ final class DetailViewController: UIViewController {
 
         stack.addArrangedSubview(epBox)
         reloadEpisodes()
+        scheduleAutoPlay()
+    }
+
+    /// 进页面就自动开播（有历史则从上次位置续播）
+    private func scheduleAutoPlay() {
+        guard !didAutoPlay, !sources.isEmpty else { return }
+        didAutoPlay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self = self, self.inlinePlayer == nil else { return }
+            if let rec = HistoryStore.shared.record(self.vodId), rec.position > 5,
+               let idx = self.sources.firstIndex(where: { $0.playerId == rec.playerId }) {
+                self.sourceIndex = idx
+                self.sourceBar?.select(idx)
+                self.play(rec.index, startAt: rec.position)
+            } else {
+                self.play(0, startAt: 0)
+            }
+        }
     }
 
     private func episodeFlow() -> UICollectionViewFlowLayout {
@@ -618,15 +638,18 @@ final class DetailViewController: UIViewController {
         guard playerVisible != show else { return }
         playerVisible = show
         let h = floor(UIScreen.main.bounds.width * 9 / 16)
+        view.layoutIfNeeded()
+        let safeTop = view.safeAreaInsets.top > 1 ? view.safeAreaInsets.top : 47
+        let inset = show ? (safeTop + h) : 0
         playerBox.isHidden = !show
         playerHeightC?.constant = show ? h : 0
-        scroll.contentInset.top = show ? h : 0
-        scroll.scrollIndicatorInsets.top = show ? h : 0
+        scroll.contentInset.top = inset
+        scroll.scrollIndicatorInsets.top = inset
         backButton.isHidden = show
         topFade.isHidden = show
         UIView.animate(withDuration: 0.28) { self.view.layoutIfNeeded() }
         if show {
-            scroll.setContentOffset(CGPoint(x: 0, y: -h), animated: true)
+            scroll.setContentOffset(CGPoint(x: 0, y: -inset), animated: true)
         } else {
             scroll.setContentOffset(.zero, animated: true)
         }

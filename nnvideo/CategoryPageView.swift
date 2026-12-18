@@ -171,21 +171,14 @@ final class CategoryPageView: UIView {
         lab.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(lab)
 
-        var c = UIButton.Configuration.gray()
-        c.title = "全部"
-        c.image = UIImage(systemName: "chevron.down")
-        c.imagePlacement = .trailing
-        c.imagePadding = 5
-        c.cornerStyle = .capsule
-        c.baseForegroundColor = UIColor(white: 1, alpha: 0.86)
-        c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
-        c.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-
-        let btn = UIButton(configuration: c)
-        btn.showsMenuAsPrimaryAction = true
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(btn)
-        refreshFilterMenu(key: key, values: values, button: btn)
+        let bar = ChipBar(style: .soft)
+        box.addSubview(bar)
+        bar.setItems(["全部"] + values, selected: 0)
+        bar.onSelect = { [weak self] idx in
+            guard let self = self else { return }
+            self.picked[key] = idx == 0 ? "" : values[idx - 1]
+            self.resetAndLoad()
+        }
 
         NSLayoutConstraint.activate([
             box.heightAnchor.constraint(equalToConstant: 34),
@@ -193,31 +186,12 @@ final class CategoryPageView: UIView {
             lab.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             lab.widthAnchor.constraint(equalToConstant: 28),
 
-            btn.leadingAnchor.constraint(equalTo: lab.trailingAnchor),
-            btn.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -16),
-            btn.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            btn.heightAnchor.constraint(equalToConstant: 30)
+            bar.leadingAnchor.constraint(equalTo: lab.trailingAnchor),
+            bar.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: box.topAnchor),
+            bar.bottomAnchor.constraint(equalTo: box.bottomAnchor)
         ])
         return box
-    }
-
-    /// 系统下拉菜单：选中项打勾，标题跟着变
-    private func refreshFilterMenu(key: String, values: [String], button: UIButton) {
-        let current = picked[key] ?? ""
-
-        func action(_ title: String, _ value: String) -> UIAction {
-            UIAction(title: title, state: current == value ? .on : .off) { [weak self, weak button] _ in
-                guard let self = self, let button = button else { return }
-                self.picked[key] = value
-                button.configuration?.title = value.isEmpty ? "全部" : title
-                self.refreshFilterMenu(key: key, values: values, button: button)
-                self.resetAndLoad()
-            }
-        }
-
-        var children: [UIAction] = [action("全部", "")]
-        for v in values { children.append(action(v, v)) }
-        button.menu = UIMenu(children: children)
     }
 
     // MARK: - 列表

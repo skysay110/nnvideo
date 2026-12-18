@@ -96,12 +96,18 @@ final class PlayerViewController: UIViewController {
     var mode: Mode = .fullscreen
     /// 形态切换过程中不要触发自动暂停
     var isTransitioning = false
+    private var topSafeC: NSLayoutConstraint?
+    private var topRawC: NSLayoutConstraint?
+    private var bottomHeightC: NSLayoutConstraint?
+    private var topHeightC: NSLayoutConstraint?
+    private var bigPlayW: NSLayoutConstraint?
+    private var bigPlayH: NSLayoutConstraint?
     /// 点左上角收起（详情页负责把它收起或退出全屏）
     var onRequestClose: ((PlayerViewController) -> Void)?
     /// 点右下角全屏按钮（详情页负责切换形态）
     var onToggleFullscreen: ((PlayerViewController) -> Void)?
 
-    /// 依据当前形态刷新顶部按钮的图标语义
+    /// 依据当前形态刷新顶部按钮的图标语义与紧凑度
     func applyMode() {
         let inline = (mode == .inline)
         closeButton.setImage(UIImage(systemName: inline ? "chevron.down" : "xmark"), for: .normal)
@@ -110,7 +116,23 @@ final class PlayerViewController: UIViewController {
                                                          : "arrow.down.right.and.arrow.up.left"),
                                 for: .normal)
         }
+
+        // 内嵌时紧凑排版，把高度尽量留给画面
+        topHeightC?.constant = inline ? 44 : 54
+        bottomHeightC?.constant = inline ? 78 : 112
+        topRawC?.isActive = inline
+        topSafeC?.isActive = !inline
+        bigPlayW?.constant = inline ? 52 : 76
+        bigPlayH?.constant = inline ? 52 : 76
+        subtitleLabel.isHidden = inline
+        speedButton.isHidden = inline
+        episodeButton.isHidden = inline
+        danmakuShortcut?.isHidden = inline
         setNeedsStatusBarAppearanceUpdate()
+
+        guard isViewLoaded else { return }
+        view.setNeedsLayout()
+        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
     }
 
     // MARK: 生命周期
@@ -137,7 +159,8 @@ final class PlayerViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        overlay.setTopInset(view.safeAreaInsets.top + 62)
+        let top = mode == .inline ? 52 : view.safeAreaInsets.top + 62
+        overlay.setTopInset(top)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -215,13 +238,16 @@ final class PlayerViewController: UIViewController {
 
             bigPlay.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             bigPlay.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            bigPlay.widthAnchor.constraint(equalToConstant: 76),
-            bigPlay.heightAnchor.constraint(equalToConstant: 76),
 
             errorLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             errorLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 40),
             errorLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -40)
         ])
+
+        bigPlayW = bigPlay.widthAnchor.constraint(equalToConstant: 76)
+        bigPlayH = bigPlay.heightAnchor.constraint(equalToConstant: 76)
+        bigPlayW?.isActive = true
+        bigPlayH?.isActive = true
 
         let single = UITapGestureRecognizer(target: self, action: #selector(singleTap))
         single.cancelsTouchesInView = false
@@ -277,10 +303,9 @@ final class PlayerViewController: UIViewController {
         topGlass.content.addSubview(moreButton)
 
         NSLayoutConstraint.activate([
-            topGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             topGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             topGlass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            topGlass.heightAnchor.constraint(equalToConstant: 54),
+
 
             closeButton.leadingAnchor.constraint(equalTo: topGlass.content.leadingAnchor, constant: 8),
             closeButton.centerYAnchor.constraint(equalTo: topGlass.content.centerYAnchor),
@@ -305,6 +330,13 @@ final class PlayerViewController: UIViewController {
             moreButton.widthAnchor.constraint(equalToConstant: 36),
             moreButton.heightAnchor.constraint(equalToConstant: 36)
         ])
+
+        // 内嵌时贴住容器顶部（不吃详情页的状态栏安全区）
+        topHeightC = topGlass.heightAnchor.constraint(equalToConstant: 54)
+        topHeightC?.isActive = true
+        topSafeC = topGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6)
+        topRawC = topGlass.topAnchor.constraint(equalTo: view.topAnchor, constant: 6)
+        topSafeC?.isActive = true
     }
 
     private func buildBottomBar() {
@@ -362,7 +394,6 @@ final class PlayerViewController: UIViewController {
         NSLayoutConstraint.activate([
             bottomGlass.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             bottomGlass.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            bottomGlass.heightAnchor.constraint(equalToConstant: 112),
 
             currentLabel.leadingAnchor.constraint(equalTo: bottomGlass.content.leadingAnchor, constant: 16),
             currentLabel.topAnchor.constraint(equalTo: bottomGlass.content.topAnchor, constant: 12),
@@ -385,6 +416,9 @@ final class PlayerViewController: UIViewController {
         let bc = bottomGlass.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
         bc.isActive = true
         bottomConstraint = bc
+
+        bottomHeightC = bottomGlass.heightAnchor.constraint(equalToConstant: 112)
+        bottomHeightC?.isActive = true
     }
 
     private func makeDanmakuShortcut() -> UIButton {
