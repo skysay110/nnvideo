@@ -42,6 +42,8 @@ class GlassView: UIView {
     private let edge = CAShapeLayer()
     private let radius: CGFloat
     private let tone: GlassTone
+    /// iOS 26+ 走系统官方液态玻璃（UIGlassEffect），老系统回落自绘仿制
+    private(set) var usesSystemGlass = false
 
     init(tone: GlassTone = .regular, radius: CGFloat = 24) {
         self.tone = tone
@@ -60,7 +62,14 @@ class GlassView: UIView {
         clip.backgroundColor = UIColor(white: 1, alpha: 0.02)
         addSubview(clip)
 
-        blur.effect = UIBlurEffect(style: tone.blurStyle)
+        if #available(iOS 26.0, *) {
+            var style: UIGlassEffect.Style = .regular
+            if case .clear = tone { style = .clear }
+            blur.effect = UIGlassEffect(style: style)
+            usesSystemGlass = true
+        } else {
+            blur.effect = UIBlurEffect(style: tone.blurStyle)
+        }
         blur.isUserInteractionEnabled = false
         blur.translatesAutoresizingMaskIntoConstraints = false
         clip.addSubview(blur)
@@ -110,10 +119,24 @@ class GlassView: UIView {
     }
 
     private func applyTone() {
-        tint.colors = [UIColor(white: 1, alpha: tone.tintTop).cgColor,
-                       UIColor(white: 1, alpha: tone.tintBottom).cgColor]
-        sheen.colors = [UIColor(white: 1, alpha: 0.13).cgColor,
+        // 系统液态玻璃自带边缘光与折射，自绘的 tint/高光/描边要退到次要位置
+        let k: CGFloat = usesSystemGlass ? 0.5 : 1.0
+        tint.colors = [UIColor(white: 1, alpha: tone.tintTop * k).cgColor,
+                       UIColor(white: 1, alpha: tone.tintBottom * k).cgColor]
+        sheen.colors = [UIColor(white: 1, alpha: usesSystemGlass ? 0.05 : 0.13).cgColor,
                         UIColor(white: 1, alpha: 0.0).cgColor]
+        edge.isHidden = usesSystemGlass
+        if usesSystemGlass {
+            // 深色玻璃在官方材质上再压一层暗色，保持 App 的暗色调性
+            let dark: CGFloat = {
+                switch tone {
+                case .dark: return 0.30
+                case .regular: return 0.16
+                case .clear: return 0.08
+                }
+            }()
+            clip.backgroundColor = UIColor(white: 0, alpha: dark)
+        }
     }
 
     override func layoutSubviews() {
