@@ -376,18 +376,24 @@ final class DetailViewController: UIViewController {
             return
         }
 
-        // 6. 播放源
-        let srcBox = UIStackView()
-        srcBox.axis = .vertical
-        srcBox.spacing = 8
-        for (i, src) in sources.enumerated() {
-            let card = makeSourceCard(i, src)
-            sourceButtons.append(card)
-            srcBox.addArrangedSubview(card)
+        // 6. 播放线路：一条横向小胶囊，不再整块占高度
+        let srcTitle = sectionTitle("播放线路")
+        stack.addArrangedSubview(srcTitle)
+        stack.setCustomSpacing(8, after: srcTitle)
+
+        let bar = ChipBar()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.heightAnchor.constraint(equalToConstant: bar.barHeight).isActive = true
+        bar.setItems(sources.map { src -> String in
+            let label = DetailViewController.sourceLabel(src.playerId)
+            return label + " · " + String(src.episodes.count) + "集"
+        }, selected: sourceIndex)
+        bar.onSelect = { [weak self] idx in
+            self?.selectSource(idx)
         }
-        stack.addArrangedSubview(srcBox)
-        styleSources()
-        stack.setCustomSpacing(18, after: srcBox)
+        sourceBar = bar
+        stack.addArrangedSubview(bar)
+        stack.setCustomSpacing(18, after: bar)
 
         // 7. 选集
         let epBox = UIView()
@@ -733,18 +739,18 @@ final class DetailViewController: UIViewController {
         return card
     }
 
-    private func styleSources() {
-        for (i, b) in sourceButtons.enumerated() {
-            let on = i == sourceIndex
-            b.backgroundColor = on ? Theme.green.withAlphaComponent(0.16) : UIColor(white: 1, alpha: 0.06)
-            b.layer.borderWidth = on ? 1 : 0
-            b.layer.borderColor = Theme.green.cgColor
-        }
+    @objc private func tapSource(_ b: UIButton) {
+        selectSource(b.tag)
     }
 
-    @objc private func tapSource(_ b: UIButton) {
-        guard b.tag < sources.count else { return }
-        sourceIndex = b.tag
+    private func styleSources() {
+        sourceBar?.select(sourceIndex)
+    }
+
+    /// 点线路：换源后把选集重置回默认
+    private func selectSource(_ idx: Int) {
+        guard idx < sources.count, idx != sourceIndex else { return }
+        sourceIndex = idx
         selectedEpisode = -1
         styleSources()
         reloadEpisodes()
@@ -1021,6 +1027,12 @@ final class DetailViewController: UIViewController {
         p.onPlaybackFailed = { [weak self] (_: PlayerViewController) -> Void in
             guard let self = self else { return }
             self.switchToNextSource()
+        }
+        // 播放器里切集：详情页的选集高亮跟着走
+        p.onEpisodeChanged = { [weak self] (idx: Int) -> Void in
+            guard let self = self else { return }
+            self.selectedEpisode = idx
+            self.episodeCollection?.reloadData()
         }
         // 横屏片不再自动全屏，等用户自己点
         p.onReadyOrientation = nil

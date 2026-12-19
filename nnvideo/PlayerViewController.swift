@@ -76,6 +76,12 @@ final class PlayerViewController: UIViewController {
     private var danmakuOn = true
     private var isSeeking = false
     private var seekStartTime: Double = 0
+    /// 拖进度条前是否在播，松手后要恢复
+    private var resumeAfterSeek = false
+    /// 拖动预览 seek 的节流时间戳
+    private var lastPreviewSeek: CFTimeInterval = 0
+    /// 拖动预览用的序号，防止旧 seek 回调覆盖新位置
+    private var previewToken = 0
     private var holdingSpeed = false
     private var panMode = 0            // 0 无 1 进度 2 亮度 3 音量
     private var panBase: CGFloat = 0
@@ -131,6 +137,8 @@ final class PlayerViewController: UIViewController {
     var onReadyOrientation: ((PlayerViewController, Bool) -> Void)?
     /// 控制层显示/隐藏回调（全屏容器据此同步右上角关闭按钮）
     var onControlsVisibleChanged: ((Bool) -> Void)?
+    /// 切换了剧集（详情页据此同步选集高亮）
+    var onEpisodeChanged: ((Int) -> Void)?
     /// 当前控制层是否可见（给外层容器读）
     var controlsVisibleForHost: Bool { controlsVisible }
     /// 播放状态观察
@@ -828,6 +836,7 @@ final class PlayerViewController: UIViewController {
         startAt = 0
         subtitleLabel.text = session.episodeName
         loadCurrent()
+        onEpisodeChanged?(index)
         toast(session.episodeName.isEmpty ? "第 \(index + 1) 集" : session.episodeName)
     }
 
@@ -894,25 +903,59 @@ final class PlayerViewController: UIViewController {
 
     @objc private func sliderTouchDown() {
         isSeeking = true
+        resumeAfterSeek = player.timeControlStatus != .paused
+        lastPreviewSeek = 0
     }
 
     @objc private func sliderChanged() {
         let d = player.currentItem?.duration.seconds ?? 0
         guard d.isFinite, d > 0 else { return }
-        currentLabel.text = Theme.duration(Double(slider.value) * d)
+        let target = Double(slider.value) * d
+        currentLabel.text = Theme.duration(target)
+        overlay.resetCursor(to: target)
+        scrubPreview(to: target)
+    }
+
+    /// 拖动过程中就把画面带过去（节流 + 放宽容差换响应速度）
+    private func scrubPreview(to target: Double) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastPreviewSeek > 0.12 else { return }
+        lastPreviewSeek = now
+        if player.timeControlStatus != .paused { player.pause() }
+        previewToken += 1
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: CMTime(seconds: 0.4, preferredTimescale: 600),
+                    toleranceAfter: CMTime(seconds: 0.4, preferredTimescale: 600),
+                    completionHandler: nil)
     }
 
     @objc private func sliderTouchUp() {
         let d = player.currentItem?.duration.seconds ?? 0
-        if d.isFinite, d > 0 {
-            let target = Double(slider.value) * d
-            player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                        toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                self?.overlay.resetCursor(to: target)
-            }
-        }
+        let resume = resumeAfterSeek
+        resumeAfterSeek = false
         isSeeking = false
+        guard d.isFinite, d > 0 else {
+            if resume { resumePlayback() }
+            scheduleHide()
+            return
+        }
+        let target = Double(slider.value) * d
+        previewToken += 1
+        currentLabel.text = Theme.duration(target)
+        overlay.resetCursor(to: target)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            guard let self = self else { return }
+            self.overlay.resetCursor(to: target)
+            if resume { self.resumePlayback() }
+        }
         scheduleHide()
+    }
+
+    private func resumePlayback() {
+        player.play()
+        player.rate = speeds[speedIndex]
+        syncPlayUI()
     }
 
     // MARK: 手势
@@ -969,6 +1012,8 @@ final class PlayerViewController: UIViewController {
                 panMode = 1
                 seekStartTime = player.currentTime().seconds
                 isSeeking = true
+                resumeAfterSeek = player.timeControlStatus != .paused
+                lastPreviewSeek = 0
                 hideTimer?.invalidate()
             } else {
                 panMode = 0
@@ -983,18 +1028,26 @@ final class PlayerViewController: UIViewController {
                     // 进度条跟着一起走
                     slider.value = Float(min(1, max(0, target / d)))
                     hudShow("\(Theme.duration(target)) / \(Theme.duration(d))")
+                    scrubPreview(to: target)
                 }
             }
         case .ended, .cancelled:
             if panMode == 1 {
                 let d = player.currentItem?.duration.seconds ?? 0
+                let resume = resumeAfterSeek
+                resumeAfterSeek = false
                 if d.isFinite, d > 0 {
                     let delta = Double(p.x / max(1, view.bounds.width)) * d * 0.6
                     let target = min(d, max(0, seekStartTime + delta))
+                    previewToken += 1
                     player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                                 toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                        self?.overlay.resetCursor(to: target)
+                        guard let self = self else { return }
+                        self.overlay.resetCursor(to: target)
+                        if resume { self.resumePlayback() }
                     }
+                } else if resume {
+                    resumePlayback()
                 }
                 isSeeking = false
             }
@@ -1151,7 +1204,9 @@ final class PlayerViewController: UIViewController {
     }
 
     @objc private func episodeTap() {
-        let sheet = EpisodeSheetViewController(episodes: session.episodes, current: session.index)
+        // 高亮实时取自 session，避免抽屉里显示的集号和正在播的对不上
+        let sheet = EpisodeSheetViewController(episodes: session.episodes,
+                                               currentProvider: { [weak self] in self?.session.index ?? 0 })
         sheet.onPick = { [weak self] idx in
             guard let self = self else { return }
             self.jump(to: idx)
@@ -1252,14 +1307,16 @@ final class EpisodeSheetViewController: UIViewController {
     var onPick: ((Int) -> Void)?
 
     private let episodes: [Episode]
-    private let current: Int
+    /// 当前在播的是第几集，每次取都读最新值
+    private let currentProvider: () -> Int
     private let table = UITableView(frame: .zero, style: .plain)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
+    private var scrolledOnce = false
 
-    init(episodes: [Episode], current: Int) {
+    init(episodes: [Episode], currentProvider: @escaping () -> Int) {
         self.episodes = episodes
-        self.current = current
+        self.currentProvider = currentProvider
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1313,6 +1370,17 @@ final class EpisodeSheetViewController: UIViewController {
     @objc private func closeTap() {
         dismiss(animated: true, completion: nil)
     }
+
+    /// 打开时直接滚到正在播的那一集
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !scrolledOnce, !episodes.isEmpty else { return }
+        scrolledOnce = true
+        let row = min(max(0, currentProvider()), episodes.count - 1)
+        if row > 0 {
+            table.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
+        }
+    }
 }
 
 extension EpisodeSheetViewController: UITableViewDataSource, UITableViewDelegate {
@@ -1325,8 +1393,12 @@ extension EpisodeSheetViewController: UITableViewDataSource, UITableViewDelegate
         let cell = tableView.dequeueReusableCell(withIdentifier: EpisodeRowCell.reuseID, for: indexPath) as! EpisodeRowCell
         var name = episodes[indexPath.row].name
         if name.isEmpty { name = "第 \(indexPath.row + 1) 集" }
-        cell.bind(name, current: indexPath.row == current)
+        cell.bind(name, current: indexPath.row == currentProvider())
         return cell
+    }
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        (cell as? EpisodeRowCell)?.setCurrent(indexPath.row == currentProvider())
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

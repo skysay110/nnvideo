@@ -274,6 +274,11 @@ final class EpisodeRowCell: UITableViewCell {
 
     func bind(_ name: String, current: Bool) {
         nameLabel.text = name
+        setCurrent(current)
+    }
+
+    /// 只改「是否正在播放」的状态，不动标题
+    func setCurrent(_ current: Bool) {
         nameLabel.textColor = current ? Theme.accent : Theme.txt
         nameLabel.font = Theme.font(14, current ? .semibold : .regular)
         stateLabel.text = current ? "正在播放" : ""
