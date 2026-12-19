@@ -340,7 +340,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     }
 
     /// 上滑/下滑退出：只在竖屏全屏（竖屏片或竖着拿手机）时生效
-    /// 拖拽时跟手：上下左右都跟着手指走，松手按方向决定是退出还是弹回
+    /// 拖拽时跟手：画面跟着手指走，并以手指落点为锚点按拖动距离缩小，
+    /// 也就是手指按住的那块画面在缩小过程中始终留在手指下面
     @objc private func handleDragDown(_ g: UIPanGestureRecognizer) {
         guard view.bounds.height >= view.bounds.width else { return }
         let t = g.translation(in: view)
@@ -348,14 +349,27 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         case .began:
             draggingDown = true
             controlsReady = false
+            dragPivot = g.location(in: view)
         case .changed:
             let h = max(1, view.bounds.height)
             let dy = max(-h * 0.6, min(h, t.y))
-            // 离原点越远缩得越多：上下左右同权，按直线距离算
+            // 按手指离起点的直线距离缩放：上下左右同权
             let dist = min(h, (t.x * t.x + dy * dy).squareRoot())
-            // 缩得比之前明显：拖到约屏幕高度的三分之一多一点就到底（0.3）
             let scale = max(0.3, 1 - dist / (h * 0.55))
-            stage.transform = CGAffineTransform(translationX: t.x, y: dy)
+            // 缩放锚点放在手指落点上，但幅度做限制：窗口只微微朝手指收，不会一下跑很远
+            let c = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            let keep = 1 - scale
+            var ax = dragPivot.x - c.x
+            var ay = dragPivot.y - c.y
+            let maxOff = min(view.bounds.width, view.bounds.height) * 0.18
+            let alen = (ax * ax + ay * ay).squareRoot()
+            if alen > maxOff, alen > 0.001 {
+                ax = ax / alen * maxOff
+                ay = ay / alen * maxOff
+            }
+            let tx = t.x + keep * ax
+            let ty = dy + keep * ay
+            stage.transform = CGAffineTransform(translationX: tx, y: ty)
                 .scaledBy(x: scale, y: scale)
             // 跟着手指一起淡出，别到最后一下子消失
             stage.alpha = max(0.12, 1 - dist / (h * 0.85))
@@ -367,12 +381,13 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             let vy = g.velocity(in: view).y
             let passed = abs(dy) > 90 || abs(vy) > 750
             if passed {
-                // 往哪边甩就往哪边飞出去；保留松手时的缩放，别突然弹回原尺寸
+                // 往哪边甩就往哪边飞出去；保留松手时的缩放和横向位置
                 let targetY = dy >= 0 ? h : -h
                 let keep = max(0.3, self.stage.transform.a)
+                let cur = self.stage.transform
                 UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
-                    self.stage.transform = CGAffineTransform(translationX: t.x, y: targetY)
-                        .scaledBy(x: keep, y: keep)
+                    self.stage.transform = CGAffineTransform(a: keep, b: 0, c: 0, d: keep,
+                                                             tx: cur.tx, ty: targetY)
                     self.stage.alpha = 0
                     self.dim.alpha = 0
                 } completion: { _ in
@@ -400,6 +415,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
     private var isRotating = false
     /// 起始缩放是否已经摆好
     private var startApplied = false
+    /// 拖拽起点（手指落点），缩放围绕它进行
+    private var dragPivot: CGPoint = .zero
     /// 已经点了退出：进入动画和转屏的延时任务全部作废
     private var exitRequested = false
     /// 进入流程代际，退出时 +1，旧任务的回调对新代际一律无效
@@ -554,3 +571,4 @@ final class AppNavController: UINavigationController {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return AppOrientation.current }
     override var shouldAutorotate: Bool { return true }
 }
+
