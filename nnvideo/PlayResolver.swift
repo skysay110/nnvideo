@@ -70,10 +70,28 @@ final class PlayResolver {
                 completion(u, item.0)
                 return
             }
+            // 解析接口有的会返回 base64+AES-128-ECB 密文（key 取请求 path+query 前 16 位）
+            if let text = text,
+               let plain = Crypto.decrypt(base64: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                          path: PlayResolver.requestPath(item.1)),
+               let str = String(data: plain, encoding: .utf8),
+               let found = PlayResolver.extractURL(str),
+               let u = URL(string: found) {
+                completion(u, item.0)
+                return
+            }
             var errs = errors
             errs.append(item.0 + " 无响应")
             self.attempt(plan: plan, index: index + 1, errors: errs, completion: completion)
         }
+    }
+
+    /// 请求地址去掉 scheme/host 后的 path+query（解析接口的 AES key 用它推）
+    static func requestPath(_ s: String) -> String {
+        guard let u = URL(string: s) else { return s }
+        var p = u.path
+        if let q = u.query, !q.isEmpty { p += "?" + q }
+        return p
     }
 
     // MARK: - 配置
