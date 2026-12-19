@@ -351,13 +351,14 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         case .changed:
             let h = max(1, view.bounds.height)
             let dy = max(-h * 0.6, min(h, t.y))
-            let dyAbs = abs(dy)
-            let scale = max(0.84, 1 - dyAbs / (h * 2.4))
+            // 离原点越远缩得越多：上下左右同权，按直线距离算
+            let dist = min(h, (t.x * t.x + dy * dy).squareRoot())
+            let scale = max(0.88, 1 - dist / (h * 2.0))
             stage.transform = CGAffineTransform(translationX: t.x, y: dy)
                 .scaledBy(x: scale, y: scale)
             // 跟着手指一起淡出，别到最后一下子消失
-            stage.alpha = max(0.12, 1 - dyAbs / (h * 0.85))
-            self.dim.alpha = max(0, 1 - dyAbs / (h * 0.6))
+            stage.alpha = max(0.12, 1 - dist / (h * 0.85))
+            self.dim.alpha = max(0, 1 - dist / (h * 0.6))
         case .ended, .cancelled:
             draggingDown = false
             let h = self.view.bounds.height
