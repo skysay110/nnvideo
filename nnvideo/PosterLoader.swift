@@ -29,6 +29,8 @@ final class PosterLoader {
     private var failedURLs: Set<String> = []
     /// 同一域名连续失败次数，够多就不再走全规则兜底
     private var hostFailCount: [String: Int] = [:]
+    /// 已经探过全规则兜底的域名（每个域名只探一次，避免整页封面重复开请求）
+    private var hostExplored: Set<String> = []
     private var diag: [String: String] = [:]
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "nn.poster", qos: .userInitiated, attributes: .concurrent)
@@ -208,11 +210,11 @@ final class PosterLoader {
         var lastRaw: Data?
         var triedOrigins = Set<String>()
 
-        // 1) 已验证规则 → 该域名规则
+        // 1) 已验证规则 → 该域名规则（只试最可能的几条路径，控制耗时）
         for rule in [cached, matched].compactMap({ $0 }) {
             if triedOrigins.contains(rule.origin) { continue }
             triedOrigins.insert(rule.origin)
-            let (img, st, raw) = attemptRule(rule, paths: allPaths, timeout: 12)
+            let (img, st, raw) = attemptRule(rule, paths: Array(allPaths.prefix(3)), timeout: 4)
             if let img = img {
                 remember(host, rule)
                 return img
@@ -221,16 +223,22 @@ final class PosterLoader {
             if raw != nil { lastRaw = raw }
         }
 
-        // 2) 兜底：拿其它规则的 origin + key/iv 全试一遍
-        //    （成人分类的封面域名和真实图床经常不是一一对应）
-        let hopeless = (hostFailCount[host] ?? 0) >= 3
-        if !hopeless {
+        // 2) 兜底：拿其它规则的 origin + key/iv 试一遍
+        //    每个封面域名只探一次（谁先探到谁负责探），避免整页封面同时开一大堆请求
+        lock.lock()
+        var shouldExplore = false
+        if !hostExplored.contains(host) {
+            hostExplored.insert(host)
+            shouldExplore = true
+        }
+        lock.unlock()
+        if shouldExplore {
             for rule in list where !triedOrigins.contains(rule.origin) {
                 if dead.contains(PosterLoader.hostOf(rule.origin)) { continue }
                 triedOrigins.insert(rule.origin)
                 let (img, st, raw) = attemptRule(rule,
-                                                 paths: namePaths.isEmpty ? allPaths : namePaths,
-                                                 timeout: 6)
+                                                 paths: Array(namePaths.prefix(2)),
+                                                 timeout: 4)
                 if let img = img {
                     remember(host, rule)
                     return img
