@@ -51,6 +51,19 @@ final class Src24 {
         }
     }
 
+    /// 详情页一打开就替这几集排队缓存（安卓端也是打开详情就预热，等点播放时已经命中）
+    func prewarm(tokens: [String]) {
+        let list = tokens.filter { tokenLike($0) }
+        guard !list.isEmpty else { return }
+        loadConfig { [weak self] ok in
+            guard let self = self, ok, let base = self.cfgURL, let key = self.apiKey else { return }
+            for t in list {
+                self.call(base: base, apiKey: key, action: "start", body: ["episode": t], done: { _ in })
+            }
+            Log.write("src24 prewarm \(list.count) 集")
+        }
+    }
+
     /// 缓存服务对未命中的集会先建任务（status=assigned 等），这里轮询几次等它 ready
     private func fetch(base: String, key: String, token: String, attempt: Int,
                        done: @escaping (String?, String?) -> Void) {
@@ -75,8 +88,10 @@ final class Src24 {
                 if attempt % 6 == 0 {
                     self.call(base: base, apiKey: key, action: "start", body: ["episode": token]) { _ in }
                 }
-                if attempt < 20 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if attempt < 24 {
+                    // 前几轮密一点，命中就立刻能播
+                    let gap: Double = attempt < 5 ? 1.0 : 3.0
+                    DispatchQueue.main.asyncAfter(deadline: .now() + gap) {
                         self.fetch(base: base, key: key, token: token, attempt: attempt + 1, done: done)
                     }
                 } else {

@@ -75,6 +75,8 @@ final class DetailViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
         buildChrome()
+        // 线路中文名来自 /config，先拉一次；到了再刷新胶囊文字
+        PlayerCatalog.load { [weak self] in self?.refreshSourceTitles() }
         loadDetail()
     }
 
@@ -235,6 +237,7 @@ final class DetailViewController: UIViewController {
             }
             self.detailData = d
             self.render(d)
+            self.prewarmCache()
         }
     }
 
@@ -258,9 +261,21 @@ final class DetailViewController: UIViewController {
     }
 
     private static func sourceLabel(_ pid: String) -> String {
-        if pid == "madou" { return "牛牛视频" }
-        if pid == "nnzy10" { return "瓜田" }
-        return pid.isEmpty ? "线路" : pid
+        return PlayerCatalog.name(pid)
+    }
+
+    /// 一进详情页就替首集/续播集排队缓存，别等用户点了播放才慢慢预热
+    private func prewarmCache() {
+        guard let src = sources.first(where: { s in
+            s.episodes.contains { Src24.shared.tokenLike($0.url) }
+        }) else { return }
+        var tokens: [String] = []
+        if let t = src.episodes.first?.url, Src24.shared.tokenLike(t) { tokens.append(t) }
+        if let rec = HistoryStore.shared.record(vodId), rec.index >= 0, rec.index < src.episodes.count {
+            let t = src.episodes[rec.index].url
+            if Src24.shared.tokenLike(t), !tokens.contains(t) { tokens.append(t) }
+        }
+        Src24.shared.prewarm(tokens: tokens)
     }
 
     private func render(_ d: [String: Any]) {
@@ -384,10 +399,7 @@ final class DetailViewController: UIViewController {
         let bar = ChipBar()
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.heightAnchor.constraint(equalToConstant: bar.barHeight).isActive = true
-        bar.setItems(sources.map { src -> String in
-            let label = DetailViewController.sourceLabel(src.playerId)
-            return label + " · " + String(src.episodes.count) + "集"
-        }, selected: sourceIndex)
+        bar.setItems(sourceTitles(), selected: sourceIndex)
         bar.onSelect = { [weak self] idx in
             self?.selectSource(idx)
         }
@@ -745,6 +757,19 @@ final class DetailViewController: UIViewController {
 
     private func styleSources() {
         sourceBar?.select(sourceIndex)
+    }
+
+    /// 胶囊文字：中文线路名 + 集数
+    private func sourceTitles() -> [String] {
+        return sources.map { src in
+            DetailViewController.sourceLabel(src.playerId) + " · " + String(src.episodes.count) + "集"
+        }
+    }
+
+    /// 中文名从 /config 拉回来之后，把已有胶囊的文字刷新一遍
+    private func refreshSourceTitles() {
+        guard !sources.isEmpty, let bar = sourceBar else { return }
+        bar.setItems(sourceTitles(), selected: sourceIndex)
     }
 
     /// 点线路：换源后把选集重置回默认
