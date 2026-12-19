@@ -75,7 +75,7 @@ final class PlayResolver {
                let plain = Crypto.decrypt(base64: text.trimmingCharacters(in: .whitespacesAndNewlines),
                                           path: PlayResolver.requestPath(item.1)),
                let str = String(data: plain, encoding: .utf8),
-               let found = PlayResolver.extractURL(str),
+               let found = PlayResolver.extractURL(str) ?? PlayResolver.looseURL(str),
                let u = URL(string: found) {
                 completion(u, item.0)
                 return
@@ -153,6 +153,21 @@ final class PlayResolver {
         // 只认真正的视频地址，避免把跳转页/广告页当成播放地址（会播成别的片子）
         if let u = firstMatch("https?://[^\\s\"'<>\\\\]+\\.(m3u8|mp4)[^\\s\"'<>\\\\]*", text) { return u }
         return nil
+    }
+
+    /// 宽松取址：解析接口给的 mp4 直链常常没有 .mp4 后缀，只要求是 http 地址
+    static func looseURL(_ text: String) -> String? {
+        if let data = text.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for key in ["url", "play_url", "m3u8", "video"] {
+                if let s = obj[key] as? String, s.lowercased().hasPrefix("http") { return s }
+            }
+            for (_, v) in obj {
+                if let s = v as? String, s.lowercased().hasPrefix("http"),
+                   s.count > 24, !s.lowercased().contains(".html") { return s }
+            }
+        }
+        return firstMatch("https?://[^\\s\"'<>\\\\]+", text)
     }
 
     private static func deepFind(_ any: Any, depth: Int) -> String? {

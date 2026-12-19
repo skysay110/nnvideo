@@ -649,11 +649,14 @@ final class PlayerViewController: UIViewController {
             asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "nn.src24.loader"))
         } else {
             let extraHeaders = Src24.shared.headers(for: url)
-            if extraHeaders.isEmpty {
-                asset = AVURLAsset(url: url)
-            } else {
+            if !extraHeaders.isEmpty {
                 // AVURLAssetHTTPHeaderFieldsKey 必须用字符串字面量，Swift 里没有对应常量
                 asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": extraHeaders])
+            } else if url.pathExtension.isEmpty {
+                // 解析出来的 mp4 直链常常没有后缀，显式声明媒体类型，否则 AVPlayer 打不开
+                asset = AVURLAsset(url: url, options: ["AVURLAssetOutOfBandMIMETypeKey": "video/mp4"])
+            } else {
+                asset = AVURLAsset(url: url)
             }
         }
         let item = AVPlayerItem(asset: asset)
