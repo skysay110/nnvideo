@@ -43,6 +43,8 @@ final class PlayerViewController: UIViewController {
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 20, height: 20))
+    /// 临时挂载 volumeView 的序号，防止旧的回调把它提前摘掉
+    private var volumeAttachToken = 0
 
     // MARK: 控件
 
@@ -570,8 +572,10 @@ final class PlayerViewController: UIViewController {
             hudLabel.centerYAnchor.constraint(equalTo: hud.content.centerYAnchor)
         ])
 
+        // 注意：MPVolumeView 一旦常驻在窗口里，系统就再也不会弹自己的音量条
+        // （音量全交给这个隐藏视图处理）。所以平时不挂到视图树上，
+        // 只在我们主动改音量时临时挂上，改完立刻摘掉，系统音量条恢复显示。
         volumeView.alpha = 0.01
-        view.addSubview(volumeView)
     }
 
     // MARK: 播放内核绑定
@@ -1094,11 +1098,24 @@ final class PlayerViewController: UIViewController {
     }
 
     private func setVolume(_ v: Float) {
+        // 临时把 volumeView 挂进层级（否则设不动系统音量），设完马上摘掉，
+        // 保证音量键仍能拉起系统音量条
+        volumeAttachToken += 1
+        let token = volumeAttachToken
+        if volumeView.superview == nil {
+            volumeView.alpha = 0.01
+            volumeView.isHidden = false
+            view.addSubview(volumeView)
+        }
         for sub in volumeView.subviews {
             if let s = sub as? UISlider {
                 s.value = v
-                return
+                break
             }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self = self, self.volumeAttachToken == token else { return }
+            self.volumeView.removeFromSuperview()
         }
     }
 
