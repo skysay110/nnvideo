@@ -71,8 +71,9 @@ final class PosterLoader {
         // 必须用安卓那套头：p=ios + com.fei.sdf.hdhsj 会被服务端直接 500
         for (k, v) in Session.commonHeaders() { req.setValue(v, forHTTPHeaderField: k) }
         if let t = Session.token { req.setValue(t, forHTTPHeaderField: "t") }
-        guard let body = sendSync(req, wait: 12) else {
-            Log.write("poster rules: network fail")
+        let (ruleBody, ruleStatus) = sendSync(req, wait: 12)
+        guard let body = ruleBody, !body.isEmpty else {
+            Log.write("poster rules: network fail \(ruleStatus)")
             return
         }
         guard let text = String(data: body, encoding: .utf8),
@@ -104,7 +105,7 @@ final class PosterLoader {
     // MARK: - 下载 + 解密
 
     private func fetchSync(_ urlString: String) -> Data? {
-        guard var url = URL(string: urlString), let host = url.host?.lowercased() else {
+        guard let orig = URL(string: urlString), let host = orig.host?.lowercased() else {
             record(urlString, "URL无效")
             return nil
         }
@@ -113,45 +114,51 @@ final class PosterLoader {
         let rule = rules[host]
         lock.unlock()
 
+        // 候选地址：换域名（保留路径）、换域名（只拼文件名）、原地址
+        var candidates: [URL] = []
         var ua = ""
         if let r = rule, !r.origin.isEmpty {
             var origin = r.origin
             while origin.hasSuffix("/") { origin.removeLast() }
-            // 原地址里 域名之后的部分（路径 + 查询）
+            ua = r.userAgent
             if let schemeRange = urlString.range(of: "://"),
                let slash = urlString[schemeRange.upperBound...].firstIndex(of: "/") {
                 let suffix = String(urlString[slash...])
-                if let rewritten = URL(string: origin + suffix) {
-                    url = rewritten
-                }
+                if let u = URL(string: origin + suffix) { candidates.append(u) }
             }
-            ua = r.userAgent
+            let name = orig.lastPathComponent
+            if !name.isEmpty, let u = URL(string: origin + "/" + name) { candidates.append(u) }
         }
+        candidates.append(orig)
 
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 15
-        if !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
-        guard let raw = sendSync(req, wait: 18), !raw.isEmpty else {
-            Log.write("img network fail host=\(url.host ?? "?")")
-            record(urlString, "\(host)\n网络失败")
-            return nil
+        var lastStatus = 0
+        var lastRaw: Data?
+        for cand in candidates {
+            var req = URLRequest(url: cand)
+            req.timeoutInterval = 15
+            if !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
+            let (body, status) = sendSync(req, wait: 18)
+            guard let raw = body, !raw.isEmpty else {
+                lastStatus = status
+                continue
+            }
+            lastStatus = status
+            lastRaw = raw
+
+            if let r = rule {
+                if let decoded = decode(raw, rule: r, filename: cand.lastPathComponent) { return decoded }
+                if let decoded = decodeAny(raw, rule: r) { return decoded }
+                continue
+            }
+            if PosterLoader.isImage(raw) { return raw }
         }
 
         if let r = rule {
-            if let decoded = decode(raw, rule: r, filename: url.lastPathComponent) {
-                return decoded
-            }
-            // 规则模式猜错时兜底：把几种还原方式都试一遍，只要解出来真的是图片就采用
-            if let decoded = decodeAny(raw, rule: r) {
-                Log.write("img decode fallback ok host=\(host) mode=\(r.mode)")
-                return decoded
-            }
-            Log.write("img decode fail mode=\(r.mode) host=\(host)")
-            record(urlString, "\(host)\n解码失败 \(r.mode)")
-            return nil
+            Log.write("img decode fail mode=\(r.mode) host=\(host) st=\(lastStatus) len=\(lastRaw?.count ?? 0)")
+            record(urlString, "\(host) \(r.mode)\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
+        } else {
+            record(urlString, "\(host) 无规则\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
         }
-        if PosterLoader.isImage(raw) { return raw }
-        record(urlString, "\(host)\n无规则 非图片")
         return nil
     }
 
@@ -172,6 +179,18 @@ final class PosterLoader {
             // key 不是 16 位时用 md5 派生的 16 位
             let k2 = PosterLoader.md5Key(rule.key)
             if let o = Crypto.decryptCBC(b, key: k2, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
+        }
+        // 4) md5 摘要拆成 key + iv
+        let hex = PosterLoader.md5Hex(rule.key)
+        let kA = Array(hex.prefix(16).utf8)
+        let ivA = Array(hex.suffix(16).utf8)
+        if let o = Crypto.decryptCBC(data, key: kA, iv: ivA), PosterLoader.isImage(o) { return o }
+        // 5) 整文件异或
+        if !key.isEmpty {
+            var bytes = [UInt8](data)
+            for i in 0..<bytes.count { bytes[i] ^= key[i % key.count] }
+            let o = Data(bytes)
+            if PosterLoader.isImage(o) { return o }
         }
         return nil
     }
@@ -251,6 +270,11 @@ final class PosterLoader {
         return digest
     }
 
+    /// md5 的 32 位十六进制字符串
+    static func md5Hex(_ s: String) -> String {
+        return md5Raw(s).map { String(format: "%02x", $0) }.joined()
+    }
+
     static func isImage(_ data: Data) -> Bool {
         let b = [UInt8](data.prefix(12))
         if b.count >= 2 && b[0] == 0xFF && b[1] == 0xD8 { return true }              // JPEG
@@ -273,18 +297,24 @@ final class PosterLoader {
 
     // MARK: - 工具
 
-    private func sendSync(_ req: URLRequest, wait: Double) -> Data? {
+    private func sendSync(_ req: URLRequest, wait: Double) -> (Data?, Int) {
         let sem = DispatchSemaphore(value: 0)
         var result: Data?
-        let task = session.dataTask(with: req) { data, _, _ in
+        var status = 0
+        let task = session.dataTask(with: req) { data, resp, _ in
+            status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             result = data
             sem.signal()
         }
         task.resume()
         if sem.wait(timeout: .now() + wait) == .timedOut {
             task.cancel()
-            return nil
+            return (nil, 0)
         }
-        return result
+        return (result, status)
+    }
+
+    private static func hexHead(_ data: Data, _ n: Int) -> String {
+        return data.prefix(n).map { String(format: "%02x", $0) }.joined()
     }
 }
