@@ -631,7 +631,14 @@ final class PlayerViewController: UIViewController {
     private func startPlayback(url: URL) {
         localPlaylistTried = false
         let asset: AVURLAsset
-        if let signer = Src24.shared.signer(for: url) {
+        if let signer = Src24.shared.signer(for: url),
+           LocalProxy.shared.start(signer: signer),
+           let local = LocalProxy.shared.url(for: url) {
+            // 走本地 HTTP 代理：真实 http 响应，避开自定义 scheme 的媒体类型嗅探问题
+            asset = AVURLAsset(url: local, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": signer.userAgent, "Accept": "*/*"]
+            ])
+        } else if let signer = Src24.shared.signer(for: url) {
             // CDN 需要逐条签名：交给资源加载器统一处理（播放列表重写 + 分片签名）
             let loader = SignedResourceLoader(signer: signer)
             signedLoader = loader
