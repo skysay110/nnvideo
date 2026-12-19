@@ -322,14 +322,15 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         if !startApplied { applyStartTransform() }
     }
 
-    // MARK: 手势代理：竖向往下才给容器，横向留给播放器滑进度
+    // MARK: 手势代理：竖向（上滑/下滑）退出给容器，纯横向留给播放器滑进度
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let p = g as? UIPanGestureRecognizer else { return true }
         guard view.bounds.height >= view.bounds.width else { return false }
         let v = p.velocity(in: view)
-        if abs(v.x) >= abs(v.y) * 1.05 { return false }
-        return v.y >= 0
+        // 竖向占优才接管；略有横向分量也算，方便一边拖一边左右晃
+        if abs(v.x) > abs(v.y) * 1.15 { return false }
+        return true
     }
 
     func gestureRecognizer(_ a: UIGestureRecognizer,
@@ -338,7 +339,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
         return (a is UIPanGestureRecognizer) && (b is UIPanGestureRecognizer)
     }
 
-    /// 下滑退出：只在竖屏全屏（竖屏片或竖着拿手机）时生效
+    /// 上滑/下滑退出：只在竖屏全屏（竖屏片或竖着拿手机）时生效
+    /// 拖拽时跟手：上下左右都跟着手指走，松手按方向决定是退出还是弹回
     @objc private func handleDragDown(_ g: UIPanGestureRecognizer) {
         guard view.bounds.height >= view.bounds.width else { return }
         let t = g.translation(in: view)
@@ -347,21 +349,27 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             draggingDown = true
             controlsReady = false
         case .changed:
-            let dy = max(0, t.y)
             let h = max(1, view.bounds.height)
-            let scale = max(0.84, 1 - dy / (h * 2.4))
-            stage.transform = CGAffineTransform(translationX: 0, y: dy).scaledBy(x: scale, y: scale)
+            let dy = max(-h * 0.6, min(h, t.y))
+            let dyAbs = abs(dy)
+            let scale = max(0.84, 1 - dyAbs / (h * 2.4))
+            stage.transform = CGAffineTransform(translationX: t.x, y: dy)
+                .scaledBy(x: scale, y: scale)
             // 跟着手指一起淡出，别到最后一下子消失
-            stage.alpha = max(0.12, 1 - dy / (h * 0.85))
-            self.dim.alpha = max(0, 1 - dy / (h * 0.6))
+            stage.alpha = max(0.12, 1 - dyAbs / (h * 0.85))
+            self.dim.alpha = max(0, 1 - dyAbs / (h * 0.6))
         case .ended, .cancelled:
             draggingDown = false
-            let dy = max(0, t.y)
+            let h = self.view.bounds.height
+            let dy = t.y
             let vy = g.velocity(in: view).y
-            if dy > 90 || vy > 750 {
-                let h = self.view.bounds.height
+            let passed = abs(dy) > 90 || abs(vy) > 750
+            if passed {
+                // 往哪边甩就往哪边飞出去
+                let targetY = dy >= 0 ? h : -h
                 UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
-                    self.stage.transform = CGAffineTransform(translationX: 0, y: h).scaledBy(x: 0.84, y: 0.84)
+                    self.stage.transform = CGAffineTransform(translationX: t.x, y: targetY)
+                        .scaledBy(x: 0.84, y: 0.84)
                     self.stage.alpha = 0
                     self.dim.alpha = 0
                 } completion: { _ in
