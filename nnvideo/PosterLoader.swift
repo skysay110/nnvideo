@@ -115,19 +115,31 @@ final class PosterLoader {
         lock.unlock()
 
         // 候选地址：换域名（保留路径）、换域名（只拼文件名）、原地址
+        // 实测 origin 上的真实对象名会多一个 ".js" 后缀（xxx.jpg → xxx.jpg.js），两种都试
         var candidates: [URL] = []
         var ua = ""
         if let r = rule, !r.origin.isEmpty {
             var origin = r.origin
             while origin.hasSuffix("/") { origin.removeLast() }
             ua = r.userAgent
+            var paths: [String] = []
             if let schemeRange = urlString.range(of: "://"),
                let slash = urlString[schemeRange.upperBound...].firstIndex(of: "/") {
                 let suffix = String(urlString[slash...])
-                if let u = URL(string: origin + suffix) { candidates.append(u) }
+                paths.append(suffix)
+                paths.append(suffix + ".js")
             }
             let name = orig.lastPathComponent
-            if !name.isEmpty, let u = URL(string: origin + "/" + name) { candidates.append(u) }
+            if !name.isEmpty {
+                paths.append("/" + name)
+                paths.append("/" + name + ".js")
+            }
+            var seen = Set<String>()
+            for p in paths {
+                if seen.contains(p) { continue }
+                seen.insert(p)
+                if let u = URL(string: origin + p) { candidates.append(u) }
+            }
         }
         candidates.append(orig)
 
@@ -168,17 +180,32 @@ final class PosterLoader {
         let iv = Array(rule.iv.utf8)
         let iv0 = [UInt8](repeating: 0, count: 16)
 
-        // 1) 明文 CBC
-        if let o = Crypto.decryptCBC(data, key: key, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
+        // 1) 明文 CBC（明文可能是 base64 文本）
+        if let o = Crypto.decryptCBC(data, key: key, iv: iv.isEmpty ? iv0 : iv) {
+            if PosterLoader.isImage(o) { return o }
+            if let img = PosterLoader.imageFromBase64(o) { return img }
+        }
         // 2) 明文 ECB
-        if let o = Crypto.decryptECB(data, key: key), PosterLoader.isImage(o) { return o }
+        if let o = Crypto.decryptECB(data, key: key) {
+            if PosterLoader.isImage(o) { return o }
+            if let img = PosterLoader.imageFromBase64(o) { return img }
+        }
         // 3) base64 → CBC / ECB
         if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
-            if let o = Crypto.decryptCBC(b, key: key, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
-            if let o = Crypto.decryptECB(b, key: key), PosterLoader.isImage(o) { return o }
+            if let o = Crypto.decryptCBC(b, key: key, iv: iv.isEmpty ? iv0 : iv) {
+                if PosterLoader.isImage(o) { return o }
+                if let img = PosterLoader.imageFromBase64(o) { return img }
+            }
+            if let o = Crypto.decryptECB(b, key: key) {
+                if PosterLoader.isImage(o) { return o }
+                if let img = PosterLoader.imageFromBase64(o) { return img }
+            }
             // key 不是 16 位时用 md5 派生的 16 位
             let k2 = PosterLoader.md5Key(rule.key)
-            if let o = Crypto.decryptCBC(b, key: k2, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
+            if let o = Crypto.decryptCBC(b, key: k2, iv: iv.isEmpty ? iv0 : iv) {
+                if PosterLoader.isImage(o) { return o }
+                if let img = PosterLoader.imageFromBase64(o) { return img }
+            }
         }
         // 4) md5 摘要拆成 key + iv
         let hex = PosterLoader.md5Hex(rule.key)
@@ -217,11 +244,24 @@ final class PosterLoader {
             if let out = Crypto.decryptCBC(data, key: key, iv: iv), PosterLoader.isImage(out) { return out }
             return nil
         case "aes_base64":
+            let key = Array(rule.key.utf8)
+            let iv = Array(rule.iv.utf8)
+            let k2 = key.count == 16 ? key : PosterLoader.md5Key(rule.key)
+            // 实测顺序：密文 --AES-CBC--> base64 文本 --base64--> JPEG
+            if let mid = Crypto.decryptCBC(data, key: k2, iv: iv) {
+                if PosterLoader.isImage(mid) { return mid }
+                if let img = PosterLoader.imageFromBase64(mid) { return img }
+            }
+            if let mid = Crypto.decryptECB(data, key: k2) {
+                if PosterLoader.isImage(mid) { return mid }
+                if let img = PosterLoader.imageFromBase64(mid) { return img }
+            }
+            // 兜底：body 本身是 base64
             if let raw = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
-                let key = Array(rule.key.utf8)
-                let iv = Array(rule.iv.utf8)
-                let k2 = key.count == 16 ? key : PosterLoader.md5Key(rule.key)
-                if let out = Crypto.decryptCBC(raw, key: k2, iv: iv), PosterLoader.isImage(out) { return out }
+                if let out = Crypto.decryptCBC(raw, key: k2, iv: iv) {
+                    if PosterLoader.isImage(out) { return out }
+                    if let img = PosterLoader.imageFromBase64(out) { return img }
+                }
             }
             return nil
         case "aes_filename_md5":
@@ -273,6 +313,13 @@ final class PosterLoader {
     /// md5 的 32 位十六进制字符串
     static func md5Hex(_ s: String) -> String {
         return md5Raw(s).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 明文里装的可能是 base64 图片文本：再 base64 解一次
+    static func imageFromBase64(_ data: Data) -> Data? {
+        let text = String(decoding: data, as: UTF8.self)
+        guard let img = Data(base64Encoded: text, options: [.ignoreUnknownCharacters]) else { return nil }
+        return isImage(img) ? img : nil
     }
 
     static func isImage(_ data: Data) -> Bool {
