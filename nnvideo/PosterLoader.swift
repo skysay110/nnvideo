@@ -52,10 +52,9 @@ final class PosterLoader {
         guard let u = URL(string: urlStr) else { return }
         var req = URLRequest(url: u)
         req.timeoutInterval = 10
-        req.setValue("1.7.0", forHTTPHeaderField: "v")
-        req.setValue("ios", forHTTPHeaderField: "p")
-        req.setValue("com.fei.sdf.hdhsj", forHTTPHeaderField: "pkg")
-        req.setValue("prince/1.7.0", forHTTPHeaderField: "User-Agent")
+        // 必须用安卓那套头：p=ios + com.fei.sdf.hdhsj 会被服务端直接 500
+        for (k, v) in Session.commonHeaders() { req.setValue(v, forHTTPHeaderField: k) }
+        if let t = Session.token { req.setValue(t, forHTTPHeaderField: "t") }
         guard let body = sendSync(req, wait: 12) else {
             Log.write("poster rules: network fail")
             return
@@ -119,7 +118,12 @@ final class PosterLoader {
         }
 
         if let r = rule {
-            if let decoded = decode(raw, rule: r) {
+            if let decoded = decode(raw, rule: r, filename: url.lastPathComponent) {
+                return decoded
+            }
+            // 规则模式猜错时兜底：把几种还原方式都试一遍，只要解出来真的是图片就采用
+            if let decoded = decodeAny(raw, rule: r) {
+                Log.write("img decode fallback ok host=\(host) mode=\(r.mode)")
                 return decoded
             }
             Log.write("img decode fail mode=\(r.mode) host=\(host)")
@@ -128,8 +132,29 @@ final class PosterLoader {
         return raw
     }
 
+    /// 兜底：穷举常见还原方式
+    private func decodeAny(_ data: Data, rule: Rule) -> Data? {
+        let key = Array(rule.key.utf8)
+        let iv = Array(rule.iv.utf8)
+        let iv0 = [UInt8](repeating: 0, count: 16)
+
+        // 1) 明文 CBC
+        if let o = Crypto.decryptCBC(data, key: key, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
+        // 2) 明文 ECB
+        if let o = Crypto.decryptECB(data, key: key), PosterLoader.isImage(o) { return o }
+        // 3) base64 → CBC / ECB
+        if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
+            if let o = Crypto.decryptCBC(b, key: key, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
+            if let o = Crypto.decryptECB(b, key: key), PosterLoader.isImage(o) { return o }
+            // key 不是 16 位时用 md5 派生的 16 位
+            let k2 = PosterLoader.md5Key(rule.key)
+            if let o = Crypto.decryptCBC(b, key: k2, iv: iv.isEmpty ? iv0 : iv), PosterLoader.isImage(o) { return o }
+        }
+        return nil
+    }
+
     /// 对齐安卓 n4/e 的处理：先看是不是已经是图片；不是再按 mode 还原
-    private func decode(_ data: Data, rule: Rule) -> Data? {
+    private func decode(_ data: Data, rule: Rule, filename: String) -> Data? {
         if PosterLoader.isImage(data) { return data }
         switch rule.mode {
         case "rewrite_only":
@@ -158,7 +183,17 @@ final class PosterLoader {
             }
             return nil
         case "aes_filename_md5":
-            // key 为空，用文件名 md5 派生 16 字节密钥
+            // key 为空：用文件名 md5 派生 16 字节密钥，IV 全 0
+            let base = (filename as NSString).deletingPathExtension
+            for seed in [base, filename] {
+                let k = PosterLoader.md5Key(seed)
+                if let o = Crypto.decryptCBC(data, key: k, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
+                if let o = Crypto.decryptECB(data, key: k), PosterLoader.isImage(o) { return o }
+                if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
+                    if let o = Crypto.decryptCBC(b, key: k, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
+                    if let o = Crypto.decryptECB(b, key: k), PosterLoader.isImage(o) { return o }
+                }
+            }
             return nil
         case "aes_ecb_base64":
             if let raw = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
