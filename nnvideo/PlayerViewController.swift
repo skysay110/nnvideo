@@ -926,7 +926,7 @@ final class PlayerViewController: UIViewController {
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: CMTime(seconds: 0.4, preferredTimescale: 600),
                     toleranceAfter: CMTime(seconds: 0.4, preferredTimescale: 600),
-                    completionHandler: nil)
+                    completionHandler: { _ in })
     }
 
     @objc private func sliderTouchUp() {
