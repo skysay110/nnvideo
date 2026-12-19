@@ -638,7 +638,7 @@ final class PlayerViewController: UIViewController {
             let wrapped = SignedResourceLoader.wrap(url)
             // 显式告诉 AVFoundation 这是 HLS，自定义 scheme 无法靠扩展名/嗅探判定
             asset = AVURLAsset(url: wrapped,
-                               options: [AVURLAssetOutOfBandMIMETypeKey: "application/vnd.apple.mpegurl"])
+                               options: ["AVURLAssetOutOfBandMIMETypeKey": "application/vnd.apple.mpegurl"])
             asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "nn.src24.loader"))
         } else {
             let extraHeaders = Src24.shared.headers(for: url)
