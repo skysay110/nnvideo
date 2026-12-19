@@ -772,13 +772,18 @@ final class DetailViewController: UIViewController {
         bar.setItems(sourceTitles(), selected: sourceIndex)
     }
 
-    /// 点线路：换源后把选集重置回默认
+    /// 点线路：直接在当前集上换过去播，不再回选集
     private func selectSource(_ idx: Int) {
         guard idx < sources.count, idx != sourceIndex else { return }
+        let keep = selectedEpisode >= 0 ? selectedEpisode : 0
         sourceIndex = idx
-        selectedEpisode = -1
         styleSources()
+        let e = min(max(0, keep), max(0, sources[idx].episodes.count - 1))
+        selectedEpisode = e
         reloadEpisodes()
+        setStatus("")
+        flashTip("已切到\(DetailViewController.sourceLabel(sources[idx].playerId))")
+        startPlay(index: e, startAt: 0)
     }
 
     @objc private func tapIntro() {
@@ -930,51 +935,16 @@ final class DetailViewController: UIViewController {
         didAutoSwitch = false
         selectedEpisode = index
         episodeCollection?.reloadData()
-        setStatus("正在挑选可用线路…")
+        setStatus("")
 
-        // 点到哪一集，就把这一集的缓存先排上队（跟下面并行试线路同时跑）
-        for s in sources where s.episodes.indices.contains(index) {
-            let t = s.episodes[index].url
+        // 只用当前线路：不再自动去试别的线路，换源完全交给用户点
+        if sources[sourceIndex].episodes.indices.contains(index) {
+            let t = sources[sourceIndex].episodes[index].url
             if Src24.shared.tokenLike(t) {
                 Src24.shared.prewarm(tokens: [t])
             }
         }
-
-        // 并行试几条线路的「这一集」：谁先解析出可播地址就用谁。
-        // 缓存线路单集没命中时要等很久，所以先看别的线路能不能顶上。
-        let order = (0..<sources.count).map { (sourceIndex + $0) % sources.count }
-        let tries = Array(order.prefix(5))
-        var pending = tries.count
-        var settled = false
-        let fallbackSource = sourceIndex
-
-        for idx in tries {
-            resolveEpisode(from: idx, index: index) { [weak self] url in
-                guard let self = self, !settled else { return }
-                if url != nil {
-                    settled = true
-                    if idx != self.sourceIndex {
-                        self.sourceIndex = idx
-                        self.styleSources()
-                        self.selectedEpisode = index
-                        self.reloadEpisodes()
-                    }
-                    self.startPlay(index: index, startAt: startAt)
-                    return
-                }
-                pending -= 1
-                guard pending == 0 else { return }
-                settled = true
-                // 全都不行：回到原来那条线路，走它自己的慢路径（缓存线路会继续排队等）
-                if self.sourceIndex != fallbackSource {
-                    self.sourceIndex = fallbackSource
-                    self.styleSources()
-                    self.reloadEpisodes()
-                }
-                self.flashTip("其他线路这条都不通，正在等缓存线路…")
-                self.startPlay(index: index, startAt: startAt)
-            }
-        }
+        startPlay(index: index, startAt: startAt)
     }
 
     /// 解析某条线路的第 index 集，能播就回地址（7 秒内没结果算这条不通）
@@ -1053,35 +1023,10 @@ final class DetailViewController: UIViewController {
         next()
     }
 
-    /// 当前线路播不了：按「同一集」去换别的线路
+    /// 当前线路播不了：不再自己去试别的线路，只提示用户手动换源
     private func switchToNextSource() {
-        guard !didAutoSwitch, sources.count > 1 else { return }
-        didAutoSwitch = true
-        let cur = min(max(0, sourceIndex), sources.count - 1)
-        let ep = max(0, selectedEpisode)
-        setStatus("这条线路播不了，自动换一条…")
-        let order = (1..<sources.count).map { (cur + $0) % sources.count }
-        var pending = order.count
-        var settled = false
-        for idx in order {
-            resolveEpisode(from: idx, index: ep) { [weak self] url in
-                guard let self = self, !settled else { return }
-                if url != nil {
-                    settled = true
-                    self.sourceIndex = idx
-                    self.styleSources()
-                    self.reloadEpisodes()
-                    let e = min(max(0, ep), max(0, self.sources[idx].episodes.count - 1))
-                    self.startPlay(index: e, startAt: 0)
-                    return
-                }
-                pending -= 1
-                if pending == 0 {
-                    settled = true
-                    self.setStatus("")
-                }
-            }
-        }
+        setStatus("")
+        flashTip("这条线路播不了，换个线路试试")
     }
 
     // MARK: - 内嵌播放（不再单独开一个页面）
