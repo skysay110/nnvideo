@@ -35,6 +35,7 @@ final class PlayerViewController: UIViewController {
     private let errorLabel = UILabel()
     private var statusObservation: NSKeyValueObservation?
     private var signedLoader: SignedResourceLoader?
+    private var localPlaylistTried = false
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 20, height: 20))
@@ -628,6 +629,7 @@ final class PlayerViewController: UIViewController {
     }
 
     private func startPlayback(url: URL) {
+        localPlaylistTried = false
         let asset: AVURLAsset
         if let signer = Src24.shared.signer(for: url) {
             // CDN 需要逐条签名：交给资源加载器统一处理（播放列表重写 + 分片签名）
@@ -659,6 +661,20 @@ final class PlayerViewController: UIViewController {
                 self.notifyOrientationIfNeeded()
             case .failed:
                 self.spinner.stopAnimating()
+                // 自定义 scheme 被 AVPlayer 拒时，改用「本地 m3u8 + 预签名地址」再试一次
+                if !self.localPlaylistTried, let signer = Src24.shared.signer(for: url) {
+                    self.localPlaylistTried = true
+                    self.showError("正在切换播放方式…")
+                    SignedResourceLoader.makeLocalPlaylist(real: url, signer: signer) { [weak self] file in
+                        guard let self = self, let file = file else {
+                            self?.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
+                            self?.onPlaybackFailed?(self!)
+                            return
+                        }
+                        self.playLocalPlaylist(file)
+                    }
+                    return
+                }
                 self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
                 self.onPlaybackFailed?(self)
             default:
@@ -674,6 +690,34 @@ final class PlayerViewController: UIViewController {
         scheduleHide()
         setupPIP()
         Log.write("player start host=\(url.host ?? "-") via=\(resolvedVia)")
+    }
+
+    /// 兜底播放：本地 m3u8（每条分片已预签名）
+    private func playLocalPlaylist(_ file: URL) {
+        let ua = currentURL.flatMap { Src24.shared.signer(for: $0)?.userAgent } ?? "Mozi"
+        let asset = AVURLAsset(url: file, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": ua, "Accept": "*/*"]
+        ])
+        let item = AVPlayerItem(asset: asset)
+        statusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] item, _ in
+            guard let self = self else { return }
+            switch item.status {
+            case .readyToPlay:
+                self.spinner.stopAnimating()
+                self.showError("")
+                self.applyStartPosition()
+                self.notifyOrientationIfNeeded()
+            case .failed:
+                self.spinner.stopAnimating()
+                self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
+                self.onPlaybackFailed?(self)
+            default:
+                break
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        player.play()
+        Log.write("player local playlist \(file.lastPathComponent)")
     }
 
     /// 有些线路 presentationSize 要等几秒才有，轮询兜底（最多约 8 秒）

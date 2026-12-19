@@ -149,6 +149,44 @@ final class SignedResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         task.resume()
     }
 
+    /// 兜底方案：把播放列表抓下来、每条地址当场签好，存成本地 m3u8 交给 AVPlayer 播放
+    static func makeLocalPlaylist(real: URL, signer: Src24Signer, completion: @escaping (URL?) -> Void) {
+        var r = URLRequest(url: real)
+        r.timeoutInterval = 25
+        r.setValue(signer.userAgent, forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: r) { data, _, _ in
+            guard let data = data, let text = String(data: data, encoding: .utf8),
+                  text.hasPrefix("#EXTM3U") else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            func sign(_ s: String) -> String {
+                guard let abs = URL(string: s, relativeTo: real)?.absoluteURL,
+                      let signed = signer.signed(abs) else { return s }
+                return signed.absoluteString
+            }
+            let out = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+                let l = String(line)
+                if l.hasPrefix("#") {
+                    guard l.contains("URI=\""), let st = l.range(of: "URI=\""),
+                          let en = l[st.upperBound...].firstIndex(of: "\"") else { return l }
+                    let raw = String(l[st.upperBound..<en])
+                    return l.replacingOccurrences(of: "URI=\"\(raw)\"", with: "URI=\"\(sign(raw))\"")
+                }
+                let t = l.trimmingCharacters(in: .whitespaces)
+                return t.isEmpty ? l : sign(t)
+            }.joined(separator: "\n")
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nn-\(UUID().uuidString).m3u8")
+            do {
+                try Data(out.utf8).write(to: file)
+                DispatchQueue.main.async { completion(file) }
+            } catch {
+                DispatchQueue.main.async { completion(nil) }
+            }
+        }.resume()
+    }
+
     /// 按扩展名给出分片 MIME，fMP4 与 TS 不能混用
     static func mime(for url: URL) -> String {
         switch url.pathExtension.lowercased() {
