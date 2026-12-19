@@ -927,25 +927,78 @@ final class DetailViewController: UIViewController {
 
     private func play(_ index: Int, startAt: Double) {
         guard sourceIndex < sources.count else { return }
+        didAutoSwitch = false
         selectedEpisode = index
         episodeCollection?.reloadData()
         setStatus("正在挑选可用线路…")
 
-        pickPlayableSource(from: sourceIndex) { [weak self] idx in
-            guard let self = self else { return }
-            guard let idx = idx else {
-                self.setStatus("")
-                self.flashTip("这些线路都试过了，暂时都播不了")
-                return
+        // 点到哪一集，就把这一集的缓存先排上队（跟下面并行试线路同时跑）
+        for s in sources where s.episodes.indices.contains(index) {
+            let t = s.episodes[index].url
+            if Src24.shared.tokenLike(t) {
+                Src24.shared.prewarm(tokens: [t])
             }
-            if idx != self.sourceIndex {
-                self.sourceIndex = idx
-                self.sourceBar?.select(idx)
-                self.styleSources()
-                self.selectedEpisode = index
-                self.reloadEpisodes()
+        }
+
+        // 并行试几条线路的「这一集」：谁先解析出可播地址就用谁。
+        // 缓存线路单集没命中时要等很久，所以先看别的线路能不能顶上。
+        let order = (0..<sources.count).map { (sourceIndex + $0) % sources.count }
+        let tries = Array(order.prefix(5))
+        var pending = tries.count
+        var settled = false
+        let fallbackSource = sourceIndex
+
+        for idx in tries {
+            resolveEpisode(from: idx, index: index) { [weak self] url in
+                guard let self = self, !settled else { return }
+                if url != nil {
+                    settled = true
+                    if idx != self.sourceIndex {
+                        self.sourceIndex = idx
+                        self.styleSources()
+                        self.selectedEpisode = index
+                        self.reloadEpisodes()
+                    }
+                    self.startPlay(index: index, startAt: startAt)
+                    return
+                }
+                pending -= 1
+                guard pending == 0 else { return }
+                settled = true
+                // 全都不行：回到原来那条线路，走它自己的慢路径（缓存线路会继续排队等）
+                if self.sourceIndex != fallbackSource {
+                    self.sourceIndex = fallbackSource
+                    self.styleSources()
+                    self.reloadEpisodes()
+                }
+                self.flashTip("其他线路这条都不通，正在等缓存线路…")
+                self.startPlay(index: index, startAt: startAt)
             }
-            self.startPlay(index: index, startAt: startAt)
+        }
+    }
+
+    /// 解析某条线路的第 index 集，能播就回地址（7 秒内没结果算这条不通）
+    private func resolveEpisode(from srcIndex: Int, index: Int,
+                                completion: @escaping (URL?) -> Void) {
+        guard srcIndex >= 0, srcIndex < sources.count else { completion(nil); return }
+        let src = sources[srcIndex]
+        guard !src.episodes.isEmpty else { completion(nil); return }
+        let ep = min(max(0, index), src.episodes.count - 1)
+        let raw = src.episodes[ep].url
+        guard !raw.isEmpty else { completion(nil); return }
+
+        var finished = false
+        let finish: (URL?) -> Void = { u in
+            guard !finished else { return }
+            finished = true
+            DispatchQueue.main.async { completion(u) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { finish(nil) }
+        PlayResolver.shared.resolve(playerId: src.playerId, epUrl: raw) { url, _ in
+            guard let url = url else { finish(nil); return }
+            PlayResolver.shared.probe(url: url) { ok in
+                finish(ok ? url : nil)
+            }
         }
     }
 
@@ -1000,25 +1053,34 @@ final class DetailViewController: UIViewController {
         next()
     }
 
-    /// 当前线路播不了：自动换下一条
+    /// 当前线路播不了：按「同一集」去换别的线路
     private func switchToNextSource() {
         guard !didAutoSwitch, sources.count > 1 else { return }
         didAutoSwitch = true
         let cur = min(max(0, sourceIndex), sources.count - 1)
-        let start = (cur + 1) % sources.count
+        let ep = max(0, selectedEpisode)
         setStatus("这条线路播不了，自动换一条…")
-        pickPlayableSource(from: start) { [weak self] idx in
-            guard let self = self else { return }
-            guard let idx = idx, idx != cur else {
-                self.setStatus("")
-                return
+        let order = (1..<sources.count).map { (cur + $0) % sources.count }
+        var pending = order.count
+        var settled = false
+        for idx in order {
+            resolveEpisode(from: idx, index: ep) { [weak self] url in
+                guard let self = self, !settled else { return }
+                if url != nil {
+                    settled = true
+                    self.sourceIndex = idx
+                    self.styleSources()
+                    self.reloadEpisodes()
+                    let e = min(max(0, ep), max(0, self.sources[idx].episodes.count - 1))
+                    self.startPlay(index: e, startAt: 0)
+                    return
+                }
+                pending -= 1
+                if pending == 0 {
+                    settled = true
+                    self.setStatus("")
+                }
             }
-            self.sourceIndex = idx
-            self.sourceBar?.select(idx)
-            self.styleSources()
-            self.reloadEpisodes()
-            let ep = min(max(0, self.selectedEpisode), max(0, self.sources[idx].episodes.count - 1))
-            self.startPlay(index: ep, startAt: 0)
         }
     }
 

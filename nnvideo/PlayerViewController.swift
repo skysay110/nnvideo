@@ -34,6 +34,8 @@ final class PlayerViewController: UIViewController {
     private let bigPlay = UIImageView()
     private let errorLabel = UILabel()
     private var statusObservation: NSKeyValueObservation?
+    /// 一直转圈的看门狗：超时就交给详情页换线路
+    private var loadWatchdog: Timer?
     private var signedLoader: SignedResourceLoader?
     private var localPlaylistTried = false
     /// 失败后自动重来的次数（缓存线路预热需要时间，别一次失败就判死）
@@ -221,6 +223,7 @@ final class PlayerViewController: UIViewController {
 
     deinit {
         hideTimer?.invalidate()
+        loadWatchdog?.invalidate()
         if let ob = timeObserver {
             player.removeTimeObserver(ob)
         }
@@ -689,6 +692,7 @@ final class PlayerViewController: UIViewController {
             case .readyToPlay:
                 self.spinner.stopAnimating()
                 self.showError("")
+                self.disarmLoadWatchdog()
                 self.applyStartPosition()
                 self.notifyOrientationIfNeeded()
             case .failed:
@@ -713,6 +717,7 @@ final class PlayerViewController: UIViewController {
         }
         player.replaceCurrentItem(with: item)
         player.play()
+        armLoadWatchdog()
         startOrientationPolling()
         player.rate = speeds[speedIndex]
         overlay.playing = true
@@ -735,6 +740,7 @@ final class PlayerViewController: UIViewController {
             case .readyToPlay:
                 self.spinner.stopAnimating()
                 self.showError("")
+                self.disarmLoadWatchdog()
                 self.applyStartPosition()
                 self.notifyOrientationIfNeeded()
             case .failed:
@@ -746,7 +752,25 @@ final class PlayerViewController: UIViewController {
         }
         player.replaceCurrentItem(with: item)
         player.play()
+        armLoadWatchdog()
         Log.write("player local playlist \(file.lastPathComponent)")
+    }
+
+    /// 转圈看门狗：14 秒还没就绪就认为这条线路这一集取不到流
+    private func armLoadWatchdog() {
+        disarmLoadWatchdog()
+        loadWatchdog = Timer.scheduledTimer(withTimeInterval: 14, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            guard self.player.currentItem?.status != .readyToPlay else { return }
+            Log.write("load watchdog fired")
+            self.spinner.stopAnimating()
+            self.onPlaybackFailed?(self)
+        }
+    }
+
+    private func disarmLoadWatchdog() {
+        loadWatchdog?.invalidate()
+        loadWatchdog = nil
     }
 
     /// 失败后自动重来：缓存线路预热需要一点时间，一次失败不代表这集不能放
