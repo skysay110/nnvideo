@@ -80,7 +80,7 @@ final class Src24 {
                         self.fetch(base: base, key: key, token: token, attempt: attempt + 1, done: done)
                     }
                 } else {
-                    done(nil, "该集缓存没命中，换集或换线路")
+                    done(nil, "该集缓存没命中(\(token))")
                 }
                 return
             }
