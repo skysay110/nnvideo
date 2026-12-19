@@ -31,6 +31,8 @@ final class PosterLoader {
     private var hostFailCount: [String: Int] = [:]
     /// 已经探过全规则兜底的域名（每个域名只探一次，避免整页封面重复开请求）
     private var hostExplored: Set<String> = []
+    /// 该域名第一次真正拿到 200 但解不出图片时的现场：状态/长度/头部hex/文件名
+    private var probes: [String: String] = [:]
     private var diag: [String: String] = [:]
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "nn.poster", qos: .userInitiated, attributes: .concurrent)
@@ -152,7 +154,7 @@ final class PosterLoader {
     // MARK: - 下载 + 解密
 
     /// 用某条规则把一批候选路径试一遍
-    private func attemptRule(_ r: Rule, paths: [String], timeout: Double) -> (Data?, Int, Data?) {
+    private func attemptRule(_ r: Rule, host: String, paths: [String], timeout: Double) -> (Data?, Int, Data?) {
         var origin = r.origin
         while origin.hasSuffix("/") { origin.removeLast() }
         guard !origin.isEmpty, !paths.isEmpty else { return (nil, 0, nil) }
@@ -182,6 +184,11 @@ final class PosterLoader {
             if PosterLoader.isImage(raw) { return (raw, status, raw) }
             if let d = decode(raw, rule: r, filename: u.lastPathComponent) { return (d, status, raw) }
             if let d = decodeAny(raw, rule: r) { return (d, status, raw) }
+            let name = String(u.lastPathComponent.prefix(18))
+            let probe = "st=\(status) len=\(raw.count)\n\(PosterLoader.hexHead(raw, 3)) \(name)"
+            lock.lock()
+            if probes[host] == nil { probes[host] = probe }
+            lock.unlock()
         }
         return (nil, lastStatus, lastRaw)
     }
@@ -214,7 +221,7 @@ final class PosterLoader {
         for rule in [cached, matched].compactMap({ $0 }) {
             if triedOrigins.contains(rule.origin) { continue }
             triedOrigins.insert(rule.origin)
-            let (img, st, raw) = attemptRule(rule, paths: Array(allPaths.prefix(3)), timeout: 4)
+            let (img, st, raw) = attemptRule(rule, host: host, paths: Array(allPaths.prefix(3)), timeout: 4)
             if let img = img {
                 remember(host, rule)
                 return img
@@ -237,6 +244,7 @@ final class PosterLoader {
                 if dead.contains(PosterLoader.hostOf(rule.origin)) { continue }
                 triedOrigins.insert(rule.origin)
                 let (img, st, raw) = attemptRule(rule,
+                                                 host: host,
                                                  paths: Array(namePaths.prefix(2)),
                                                  timeout: 4)
                 if let img = img {
@@ -270,9 +278,17 @@ final class PosterLoader {
         hostFailCount[host, default: 0] += 1
         lock.unlock()
 
+        lock.lock()
+        let probe = probes[host]
+        lock.unlock()
+
         let modeText = matched?.mode ?? cached?.mode ?? "无规则"
         Log.write("img fail host=\(host) mode=\(modeText) st=\(lastStatus) len=\(lastRaw?.count ?? 0)")
-        record(urlString, "\(host) \(modeText)\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
+        if let probe = probe {
+            record(urlString, "\(host) \(modeText)\n\(probe)")
+        } else {
+            record(urlString, "\(host) \(modeText)\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
+        }
         return nil
     }
 
