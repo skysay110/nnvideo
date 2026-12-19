@@ -11,6 +11,7 @@ final class GridCell: UICollectionViewCell {
     private let scoreTag = UILabel()
     private let rankTag = UILabel()
     private let nameLabel = UILabel()
+    private let debugTag = UILabel()
     private var currentKey = ""
 
     override init(frame: CGRect) {
@@ -76,6 +77,15 @@ final class GridCell: UICollectionViewCell {
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(nameLabel)
 
+        // 调试用：封面加载失败时在图上标出域名/原因，便于定位（正常加载时不可见）
+        debugTag.font = Theme.font(8.5)
+        debugTag.textColor = UIColor(white: 1, alpha: 0.55)
+        debugTag.textAlignment = .center
+        debugTag.numberOfLines = 3
+        debugTag.isHidden = true
+        debugTag.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(debugTag)
+
         NSLayoutConstraint.activate([
             thumb.topAnchor.constraint(equalTo: contentView.topAnchor),
             thumb.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -108,7 +118,11 @@ final class GridCell: UICollectionViewCell {
 
             nameLabel.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: 7),
             nameLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
-            nameLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2)
+            nameLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
+
+            debugTag.leadingAnchor.constraint(equalTo: thumb.leadingAnchor, constant: 4),
+            debugTag.trailingAnchor.constraint(equalTo: thumb.trailingAnchor, constant: -4),
+            debugTag.centerYAnchor.constraint(equalTo: thumb.centerYAnchor)
         ])
     }
 
@@ -155,6 +169,7 @@ final class GridCell: UICollectionViewCell {
         }
 
         currentKey = item.pic
+        debugTag.isHidden = true
         if let cached = ImageStore.shared.cached(item.pic) {
             thumb.image = cached
             return
@@ -164,6 +179,13 @@ final class GridCell: UICollectionViewCell {
             guard let self = self else { return }
             guard self.currentKey == item.pic else { return }
             self.thumb.image = img
+            if img == nil {
+                let why = PosterLoader.shared.diagnosis(for: item.pic) ?? "?"
+                self.debugTag.text = why
+                self.debugTag.isHidden = false
+            } else {
+                self.debugTag.isHidden = true
+            }
         }
     }
 }

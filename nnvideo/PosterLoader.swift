@@ -19,6 +19,7 @@ final class PosterLoader {
 
     private var rules: [String: Rule] = [:]
     private var rulesLoaded = false
+    private var diag: [String: String] = [:]
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "nn.poster", qos: .userInitiated, attributes: .concurrent)
     private let session: URLSession = {
@@ -38,6 +39,21 @@ final class PosterLoader {
             let data = self.fetchSync(urlString)
             DispatchQueue.main.async { completion(data) }
         }
+    }
+
+    /// 诊断信息：封面为什么没出来（域名 + 原因），失败时画在格子上
+    func diagnosis(for urlString: String) -> String? {
+        lock.lock()
+        let v = diag[urlString]
+        lock.unlock()
+        return v
+    }
+
+    private func record(_ urlString: String, _ reason: String) {
+        lock.lock()
+        diag[urlString] = reason
+        if diag.count > 400 { diag.removeAll() }
+        lock.unlock()
     }
 
     // MARK: - 规则
@@ -88,7 +104,10 @@ final class PosterLoader {
     // MARK: - 下载 + 解密
 
     private func fetchSync(_ urlString: String) -> Data? {
-        guard var url = URL(string: urlString), let host = url.host?.lowercased() else { return nil }
+        guard var url = URL(string: urlString), let host = url.host?.lowercased() else {
+            record(urlString, "URL无效")
+            return nil
+        }
 
         lock.lock()
         let rule = rules[host]
@@ -114,6 +133,7 @@ final class PosterLoader {
         if !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
         guard let raw = sendSync(req, wait: 18), !raw.isEmpty else {
             Log.write("img network fail host=\(url.host ?? "?")")
+            record(urlString, "\(host)\n网络失败")
             return nil
         }
 
@@ -127,9 +147,12 @@ final class PosterLoader {
                 return decoded
             }
             Log.write("img decode fail mode=\(r.mode) host=\(host)")
+            record(urlString, "\(host)\n解码失败 \(r.mode)")
             return nil
         }
-        return raw
+        if PosterLoader.isImage(raw) { return raw }
+        record(urlString, "\(host)\n无规则 非图片")
+        return nil
     }
 
     /// 兜底：穷举常见还原方式
@@ -187,11 +210,16 @@ final class PosterLoader {
             let base = (filename as NSString).deletingPathExtension
             for seed in [base, filename] {
                 let k = PosterLoader.md5Key(seed)
+                let kRaw = PosterLoader.md5Raw(seed)
                 if let o = Crypto.decryptCBC(data, key: k, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
                 if let o = Crypto.decryptECB(data, key: k), PosterLoader.isImage(o) { return o }
+                if let o = Crypto.decryptCBC(data, key: kRaw, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
+                if let o = Crypto.decryptECB(data, key: kRaw), PosterLoader.isImage(o) { return o }
                 if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
                     if let o = Crypto.decryptCBC(b, key: k, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
                     if let o = Crypto.decryptECB(b, key: k), PosterLoader.isImage(o) { return o }
+                    if let o = Crypto.decryptCBC(b, key: kRaw, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
+                    if let o = Crypto.decryptECB(b, key: kRaw), PosterLoader.isImage(o) { return o }
                 }
             }
             return nil
@@ -213,6 +241,14 @@ final class PosterLoader {
         // 转成 32 位 hex 字符串的前 16 个字符
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         return Array(hex.prefix(16).utf8)
+    }
+
+    /// md5 原始 16 字节（部分服务端直接拿摘要当 key）
+    static func md5Raw(_ s: String) -> [UInt8] {
+        let bytes = Array(s.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        CC_MD5(bytes, CC_LONG(bytes.count), &digest)
+        return digest
     }
 
     static func isImage(_ data: Data) -> Bool {
