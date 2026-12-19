@@ -71,12 +71,12 @@ final class Src24 {
             }
             let playURL = res == nil ? "" : API.text(res!["url"])
             guard let res = res, !playURL.isEmpty else {
-                // 未命中：先让服务端建缓存任务，再持续轮询（一般几十秒内就绪）
-                if attempt == 0 {
+                // 未命中：先让服务端建缓存任务，再持续轮询（安卓端就是靠这个预热，命中后永久可播）
+                if attempt % 6 == 0 {
                     self.call(base: base, apiKey: key, action: "start", body: ["episode": token]) { _ in }
                 }
-                if attempt < 4 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                if attempt < 20 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                         self.fetch(base: base, key: key, token: token, attempt: attempt + 1, done: done)
                     }
                 } else {

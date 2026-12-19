@@ -17,16 +17,29 @@ final class PlayResolver {
 
         // 缓存线路（newxc 等）：标识形如 178389@1，走 src24 换真实地址
         if Src24.shared.tokenLike(raw) {
-            Src24.shared.resolve(token: raw) { link, err in
+            Src24.shared.resolve(token: raw) { [weak self] link, err in
                 if let link = link, let u = URL(string: link) {
                     completion(u, "缓存线路")
-                } else {
-                    completion(nil, err ?? "缓存线路不可用")
+                    return
                 }
+                guard let self = self else {
+                    completion(nil, err ?? "缓存线路不可用")
+                    return
+                }
+                // 缓存没命中时再走一遍普通解析线路，别直接判死
+                self.resolveByTemplate(playerId: playerId, raw: raw,
+                                       prefix: err ?? "缓存线路不可用",
+                                       completion: completion)
             }
             return
         }
 
+        resolveByTemplate(playerId: playerId, raw: raw, prefix: "", completion: completion)
+    }
+
+    /// 走 /config 里的 parser 模板（普通线路 / 缓存线路的兜底）
+    private func resolveByTemplate(playerId: String, raw: String, prefix: String,
+                                   completion: @escaping (URL?, String) -> Void) {
         loadConfig { [weak self] cfg in
             guard let self = self else { return }
             var plan: [(String, String, String)] = []   // 名称 / 地址 / UA
@@ -46,10 +59,10 @@ final class PlayResolver {
 
 
             if plan.isEmpty {
-                completion(nil, "无可用线路")
+                completion(nil, prefix.isEmpty ? "无可用线路" : prefix + "；无可用线路")
                 return
             }
-            self.attempt(plan: plan, index: 0, errors: [], completion: completion)
+            self.attempt(plan: plan, index: 0, errors: prefix.isEmpty ? [] : [prefix], completion: completion)
         }
     }
 

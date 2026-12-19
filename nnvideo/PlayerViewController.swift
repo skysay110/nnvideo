@@ -36,6 +36,8 @@ final class PlayerViewController: UIViewController {
     private var statusObservation: NSKeyValueObservation?
     private var signedLoader: SignedResourceLoader?
     private var localPlaylistTried = false
+    /// 失败后自动重来的次数（缓存线路预热需要时间，别一次失败就判死）
+    private var autoRetries = 0
     private var timeObserver: Any?
     private var pip: AVPictureInPictureController?
     private let volumeView = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 20, height: 20))
@@ -586,6 +588,7 @@ final class PlayerViewController: UIViewController {
         self.session = session
         notifiedOrientation = false
         isPortraitVideo = false
+        autoRetries = 0
         self.startAt = startAt
         titleLabel.text = session.vodName
         subtitleLabel.text = session.episodeName
@@ -610,10 +613,21 @@ final class PlayerViewController: UIViewController {
                 guard let self = self, token == self.requestToken else { return }
                 guard let url = url else {
                     self.spinner.stopAnimating()
+                    if self.autoRetries < 2 {
+                        self.autoRetries += 1
+                        self.showError("正在重试（\(self.autoRetries)/2）…\n\(via)")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                            guard let self = self, token == self.requestToken else { return }
+                            self.loadCurrent()
+                        }
+                        return
+                    }
+                    self.autoRetries = 0
                     self.showError("这个源暂时播不了\n\(via)\n点此重试")
                     self.onPlaybackFailed?(self)
                     return
                 }
+                self.autoRetries = 0
                 self.currentURL = url
                 self.resolvedVia = via
                 self.startPlayback(url: url)
@@ -677,16 +691,14 @@ final class PlayerViewController: UIViewController {
                     self.showError("正在切换播放方式…")
                     SignedResourceLoader.makeLocalPlaylist(real: url, signer: signer) { [weak self] file in
                         guard let self = self, let file = file else {
-                            self?.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
-                            self?.onPlaybackFailed?(self!)
+                            self?.scheduleAutoRetry(item.error?.localizedDescription ?? "")
                             return
                         }
                         self.playLocalPlaylist(file)
                     }
                     return
                 }
-                self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
-                self.onPlaybackFailed?(self)
+                self.scheduleAutoRetry(item.error?.localizedDescription ?? "")
             default:
                 break
             }
@@ -719,8 +731,7 @@ final class PlayerViewController: UIViewController {
                 self.notifyOrientationIfNeeded()
             case .failed:
                 self.spinner.stopAnimating()
-                self.showError("加载失败，点此重试\n\(item.error?.localizedDescription ?? "")")
-                self.onPlaybackFailed?(self)
+                self.scheduleAutoRetry(item.error?.localizedDescription ?? "")
             default:
                 break
             }
@@ -728,6 +739,22 @@ final class PlayerViewController: UIViewController {
         player.replaceCurrentItem(with: item)
         player.play()
         Log.write("player local playlist \(file.lastPathComponent)")
+    }
+
+    /// 失败后自动重来：缓存线路预热需要一点时间，一次失败不代表这集不能放
+    private func scheduleAutoRetry(_ detail: String) {
+        if autoRetries < 2 {
+            autoRetries += 1
+            showError("正在重试（\(autoRetries)/2）…" + (detail.isEmpty ? "" : "\n\(detail)"))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self = self else { return }
+                self.loadCurrent()
+            }
+        } else {
+            autoRetries = 0
+            showError("加载失败，点此重试" + (detail.isEmpty ? "" : "\n\(detail)"))
+            onPlaybackFailed?(self)
+        }
     }
 
     /// 有些线路 presentationSize 要等几秒才有，轮询兜底（最多约 8 秒）
