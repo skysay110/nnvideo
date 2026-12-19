@@ -353,7 +353,7 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             let dy = max(-h * 0.6, min(h, t.y))
             // 离原点越远缩得越多：上下左右同权，按直线距离算
             let dist = min(h, (t.x * t.x + dy * dy).squareRoot())
-            let scale = max(0.88, 1 - dist / (h * 2.0))
+            let scale = max(0.3, 1 - dist / (h * 2.0))
             stage.transform = CGAffineTransform(translationX: t.x, y: dy)
                 .scaledBy(x: scale, y: scale)
             // 跟着手指一起淡出，别到最后一下子消失
@@ -366,11 +366,12 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             let vy = g.velocity(in: view).y
             let passed = abs(dy) > 90 || abs(vy) > 750
             if passed {
-                // 往哪边甩就往哪边飞出去
+                // 往哪边甩就往哪边飞出去；保留松手时的缩放，别突然弹回原尺寸
                 let targetY = dy >= 0 ? h : -h
+                let keep = max(0.3, self.stage.transform.a)
                 UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
                     self.stage.transform = CGAffineTransform(translationX: t.x, y: targetY)
-                        .scaledBy(x: 0.84, y: 0.84)
+                        .scaledBy(x: keep, y: keep)
                     self.stage.alpha = 0
                     self.dim.alpha = 0
                 } completion: { _ in
