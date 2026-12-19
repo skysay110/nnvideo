@@ -15,7 +15,7 @@ targets:
           - "Info.plist"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.siamsadik.LocalDevVPN.U3FNUCNXZL
+        PRODUCT_BUNDLE_IDENTIFIER: com.nuniu.videoplayer
         PRODUCT_NAME: nnvideo
         INFOPLIST_FILE: nnvideo/Info.plist
         GENERATE_INFOPLIST_FILE: NO
@@ -27,3 +27,4 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
     scheme:
       testTargets: []
+
