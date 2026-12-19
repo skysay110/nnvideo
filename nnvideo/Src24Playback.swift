@@ -75,12 +75,16 @@ final class SignedResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
-        return URL(string: "\(scheme)://\(host)/\(b64)")!
+        // 必须以 .m3u8 结尾：AVFoundation 先按扩展名判定媒体类型，否则直接 -12881 打不开
+        return URL(string: "\(scheme)://\(host)/\(b64).m3u8")!
     }
 
     static func unwrap(_ url: URL) -> URL? {
         var s = url.path
         if s.hasPrefix("/") { s.removeFirst() }
+        if let dot = s.lastIndex(of: "."), s[s.index(after: dot)...].count <= 5 {
+            s = String(s[s.startIndex..<dot])
+        }
         s = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while s.count % 4 != 0 { s += "=" }
         guard let d = Data(base64Encoded: s), let t = String(data: d, encoding: .utf8) else { return nil }
@@ -136,7 +140,7 @@ final class SignedResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
                 let rewritten = self.rewrite(text, base: real)
                 self.respond(req, body: Data(rewritten.utf8), type: "application/vnd.apple.mpegurl")
             } else {
-                self.respond(req, body: data, type: "video/mp2t")
+                self.respond(req, body: data, type: SignedResourceLoader.mime(for: real))
             }
         }
         lock.lock()
@@ -145,13 +149,32 @@ final class SignedResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         task.resume()
     }
 
+    /// 按扩展名给出分片 MIME，fMP4 与 TS 不能混用
+    static func mime(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "m4s", "mp4", "m4v": return "video/mp4"
+        case "aac", "m4a": return "audio/mp4"
+        case "m3u8": return "application/vnd.apple.mpegurl"
+        default: return "video/mp2t"
+        }
+    }
+
     private func respond(_ req: AVAssetResourceLoadingRequest, body: Data, type: String) {
         if let info = req.contentInformationRequest {
             info.contentType = type
             info.contentLength = Int64(body.count)
-            info.isByteRangeAccessSupported = false
+            info.isByteRangeAccessSupported = true
         }
-        req.dataRequest?.respond(with: body)
+        var out = body
+        // AVPlayer 偶尔按字节区间取数据，必须切出对应片段，否则会判定媒体损坏
+        if let dr = req.dataRequest, dr.requestedLength > 0 {
+            let start = Int(max(0, dr.requestedOffset))
+            if start < body.count {
+                let len = min(Int(dr.requestedLength), body.count - start)
+                out = body.subdata(in: start..<(start + len))
+            }
+        }
+        req.dataRequest?.respond(with: out)
         req.finishLoading()
     }
 
