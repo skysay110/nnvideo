@@ -80,5 +80,33 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>Icon-60</string>
+				<string>Icon-40</string>
+				<string>Icon-29</string>
+				<string>Icon-20</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>Icon-83.5</string>
+				<string>Icon-76</string>
+				<string>Icon-60</string>
+				<string>Icon-40</string>
+				<string>Icon-29</string>
+				<string>Icon-20</string>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>
