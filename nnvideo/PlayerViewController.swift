@@ -674,7 +674,13 @@ final class PlayerViewController: UIViewController {
             asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "nn.src24.loader"))
         } else {
             let extraHeaders = Src24.shared.headers(for: url)
-            if !extraHeaders.isEmpty {
+            if !extraHeaders.isEmpty, LocalProxy.shared.start(headers: extraHeaders),
+               let local = LocalProxy.shared.url(for: url) {
+                // 地址本身已带签名，只需要补 UA：走本地代理，绕开 AVPlayer 改不了请求头的问题
+                asset = AVURLAsset(url: local, options: [
+                    "AVURLAssetHTTPHeaderFieldsKey": extraHeaders
+                ])
+            } else if !extraHeaders.isEmpty {
                 // AVURLAssetHTTPHeaderFieldsKey 必须用字符串字面量，Swift 里没有对应常量
                 asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": extraHeaders])
             } else if url.pathExtension.isEmpty {

@@ -993,7 +993,7 @@ final class DetailViewController: UIViewController {
             finished = true
             DispatchQueue.main.async { completion(u) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { finish(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 11) { finish(nil) }
         PlayResolver.shared.resolve(playerId: src.playerId, epUrl: raw) { url, _ in
             guard let url = url else { finish(nil); return }
             PlayResolver.shared.probe(url: url) { ok in

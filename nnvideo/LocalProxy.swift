@@ -9,6 +9,8 @@ final class LocalProxy {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "nn.proxy")
     private var signer: Src24Signer?
+    /// 不需要逐条签名、但上游要求特定请求头（如 UA: Mozi）时用这套头
+    private var extraHeaders: [String: String] = [:]
     private(set) var port: UInt16 = 0
     private let session: URLSession
 
@@ -24,6 +26,22 @@ final class LocalProxy {
     @discardableResult
     func start(signer: Src24Signer) -> Bool {
         self.signer = signer
+        self.extraHeaders = ["User-Agent": signer.userAgent, "Accept": "*/*"]
+        return ensureListening()
+    }
+
+    /// 只带固定请求头的代理（缓存线路拿到的地址不需要再签名，但上游认 UA）
+    @discardableResult
+    func start(headers: [String: String]) -> Bool {
+        self.signer = nil
+        var h = headers
+        if (h["User-Agent"] ?? "").isEmpty { h["User-Agent"] = "Mozi" }
+        if (h["Accept"] ?? "").isEmpty { h["Accept"] = "*/*" }
+        self.extraHeaders = h
+        return ensureListening()
+    }
+
+    private func ensureListening() -> Bool {
         if listener != nil, port > 0 { return true }
         let sem = DispatchSemaphore(value: 0)
         var ok = false
@@ -116,8 +134,13 @@ final class LocalProxy {
         var req = URLRequest(url: signed)
         req.httpMethod = method == "HEAD" ? "HEAD" : "GET"
         req.timeoutInterval = 25
-        req.setValue(signer?.userAgent ?? "Mozi", forHTTPHeaderField: "User-Agent")
-        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
+        if req.value(forHTTPHeaderField: "User-Agent") == nil {
+            req.setValue(signer?.userAgent ?? "Mozi", forHTTPHeaderField: "User-Agent")
+        }
+        if req.value(forHTTPHeaderField: "Accept") == nil {
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+        }
         if let r = range { req.setValue(r, forHTTPHeaderField: "Range") }
 
         session.dataTask(with: req) { [weak self] data, resp, err in

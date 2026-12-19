@@ -6,8 +6,8 @@ import CryptoKit
 final class Src24 {
     static let shared = Src24()
 
-    private var cfgURL: String?
-    private var apiKey: String?
+    var cfgURL: String?
+    var apiKey: String?
     private var lastError: String?
     private var ready = false
     private var isLoading = false
@@ -21,7 +21,7 @@ final class Src24 {
     }
 
     /// host → 播放所需请求头（UA / Cookie）
-    private var hostHeaders: [String: [String: String]] = [:]
+    var hostHeaders: [String: [String: String]] = [:]
     /// host → CDN 签名上下文
     private var hostSigners: [String: Src24Signer] = [:]
 
@@ -42,26 +42,46 @@ final class Src24 {
         let done: (String?, String?) -> Void = { link, err in
             DispatchQueue.main.async { completion(link, err) }
         }
-        loadConfig { [weak self] ok in
-            guard let self = self, ok, let base = self.cfgURL, let key = self.apiKey else {
-                done(nil, "缓存线路配置不可用")
+        // 走安卓同款链路：cache → start → 委托 → collection_v2 → store，一趟就把地址拿到
+        Src24Chain.shared.playable(token: token) { [weak self] link, err in
+            if let link = link {
+                done(link, nil)
                 return
             }
-            self.fetch(base: base, key: key, token: token, attempt: 0, done: done)
+            guard let self = self else {
+                done(nil, err)
+                return
+            }
+            // 链路没成再退回旧行为：轮询缓存（万一服务端已经在生成）
+            self.loadConfig { ok in
+                guard ok, let base = self.cfgURL, let key = self.apiKey else {
+                    done(nil, err ?? "缓存线路配置不可用")
+                    return
+                }
+                self.fetch(base: base, key: key, token: token, attempt: 0, done: done)
+            }
         }
     }
 
-    /// 详情页一打开就替这几集排队缓存（安卓端也是打开详情就预热，等点播放时已经命中）
+    /// 登记某个 host 播放时要带的请求头
+    func register(host: String?, ua: String) {
+        guard let host = host, !host.isEmpty else { return }
+        hostHeaders[host] = ["User-Agent": ua.isEmpty ? "Mozi" : ua, "Accept": "*/*"]
+    }
+
+    /// 详情页一打开就把前几集的地址先跑出来（安卓端同样是打开详情就开始准备）
     func prewarm(tokens: [String]) {
-        let list = tokens.filter { tokenLike($0) }
+        let list = Array(tokens.filter { tokenLike($0) }.prefix(3))
         guard !list.isEmpty else { return }
-        loadConfig { [weak self] ok in
-            guard let self = self, ok, let base = self.cfgURL, let key = self.apiKey else { return }
-            for t in list {
-                self.call(base: base, apiKey: key, action: "start", body: ["episode": t], done: { _ in })
+        Log.write("src24 prewarm \(list.count) 集")
+        func step(_ i: Int) {
+            guard i < list.count else { return }
+            Src24Chain.shared.playable(token: list[i]) { link, _ in
+                if link == nil { Log.write("src24 prewarm fail \(list[i])") }
+                step(i + 1)
             }
-            Log.write("src24 prewarm \(list.count) 集")
         }
+        step(0)
     }
 
     /// 缓存服务对未命中的集会先建任务（status=assigned 等），这里轮询几次等它 ready
@@ -137,7 +157,7 @@ final class Src24 {
 
     // MARK: - 配置
 
-    private func loadConfig(_ done: @escaping (Bool) -> Void) {
+    func loadConfig(_ done: @escaping (Bool) -> Void) {
         if ready {
             done(!(cfgURL ?? "").isEmpty && !(apiKey ?? "").isEmpty)
             return
@@ -162,7 +182,7 @@ final class Src24 {
 
     // MARK: - 请求
 
-    private func call(base: String, apiKey: String, action: String,
+    func call(base: String, apiKey: String, action: String,
                       body: [String: Any], done: @escaping ([String: Any]?) -> Void) {
         let scope = "src24"
         let plain = Src24.jsonString(body)
@@ -293,3 +313,4 @@ final class Src24 {
         return s
     }
 }
+

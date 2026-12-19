@@ -74,6 +74,37 @@ enum Crypto {
         return data
     }
 
+    /// 任意长度密钥的 AES-CBC 解密（src24 委托接口是 AES-256-CBC + base64）
+    static func decryptCBCAny(_ raw: Data, key: Data, iv: Data, stripPad: Bool = true) -> Data? {
+        guard !raw.isEmpty, raw.count % 16 == 0, !key.isEmpty, !iv.isEmpty else { return nil }
+        var out = [UInt8](repeating: 0, count: raw.count + kCCBlockSizeAES128)
+        var moved = 0
+        let status = raw.withUnsafeBytes { rawPtr -> CCCryptorStatus in
+            key.withUnsafeBytes { keyPtr -> CCCryptorStatus in
+                iv.withUnsafeBytes { ivPtr -> CCCryptorStatus in
+                    CCCrypt(CCOperation(kCCDecrypt),
+                            CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(0),
+                            keyPtr.baseAddress, key.count,
+                            ivPtr.baseAddress,
+                            rawPtr.baseAddress, raw.count,
+                            &out, out.count,
+                            &moved)
+                }
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        var data = Data(out.prefix(moved))
+        if stripPad, let last = data.last, last >= 1, last <= 16, Int(last) <= data.count {
+            let pad = Int(last)
+            let tail = data.suffix(pad)
+            if tail.allSatisfy({ $0 == last }) {
+                data.removeLast(pad)
+            }
+        }
+        return data
+    }
+
     /// AES-128-CBC 原始解密（不剥 PKCS7，HLS 分片用）
     static func aesCBCDecryptRaw(_ raw: Data, key: Data, iv: [UInt8]) -> Data? {
         guard raw.count % 16 == 0, !raw.isEmpty, key.count == 16, iv.count == 16 else { return nil }
