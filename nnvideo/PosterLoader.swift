@@ -184,8 +184,8 @@ final class PosterLoader {
             if PosterLoader.isImage(raw) { return (raw, status, raw) }
             if let d = decode(raw, rule: r, filename: u.lastPathComponent) { return (d, status, raw) }
             if let d = decodeAny(raw, rule: r) { return (d, status, raw) }
-            let name = String(u.lastPathComponent.prefix(18))
-            let probe = "st=\(status) len=\(raw.count)\n\(PosterLoader.hexHead(raw, 3)) \(name)"
+            let name = String(u.lastPathComponent.prefix(22))
+            let probe = "\(host) \(status) \(raw.count)\n\(name)\n\(PosterLoader.hexHead(raw, 3))"
             lock.lock()
             if probes[host] == nil { probes[host] = probe }
             lock.unlock()
@@ -285,7 +285,7 @@ final class PosterLoader {
         let modeText = matched?.mode ?? cached?.mode ?? "无规则"
         Log.write("img fail host=\(host) mode=\(modeText) st=\(lastStatus) len=\(lastRaw?.count ?? 0)")
         if let probe = probe {
-            record(urlString, "\(host) \(modeText)\n\(probe)")
+            record(urlString, probe)
         } else {
             record(urlString, "\(host) \(modeText)\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
         }
@@ -398,23 +398,8 @@ final class PosterLoader {
             }
             return nil
         case "aes_filename_md5":
-            // key 为空：用文件名 md5 派生 16 字节密钥，IV 全 0
-            let base = (filename as NSString).deletingPathExtension
-            for seed in [base, filename] {
-                let k = PosterLoader.md5Key(seed)
-                let kRaw = PosterLoader.md5Raw(seed)
-                if let o = Crypto.decryptCBC(data, key: k, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
-                if let o = Crypto.decryptECB(data, key: k), PosterLoader.isImage(o) { return o }
-                if let o = Crypto.decryptCBC(data, key: kRaw, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
-                if let o = Crypto.decryptECB(data, key: kRaw), PosterLoader.isImage(o) { return o }
-                if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
-                    if let o = Crypto.decryptCBC(b, key: k, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
-                    if let o = Crypto.decryptECB(b, key: k), PosterLoader.isImage(o) { return o }
-                    if let o = Crypto.decryptCBC(b, key: kRaw, iv: [UInt8](repeating: 0, count: 16)), PosterLoader.isImage(o) { return o }
-                    if let o = Crypto.decryptECB(b, key: kRaw), PosterLoader.isImage(o) { return o }
-                }
-            }
-            return nil
+            // key 为空：key/iv 全部由文件名 md5 派生，穷举常见组合
+            return PosterLoader.sweepFilenameKey(data, filename: filename)
         case "aes_ecb_base64":
             if let raw = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
                 let key = Array(rule.key.utf8)
@@ -424,6 +409,68 @@ final class PosterLoader {
         default:
             return nil
         }
+    }
+
+    /// aes_filename_md5：key/iv 完全由文件名 md5 派生，穷举各种拆法
+    static func sweepFilenameKey(_ data: Data, filename: String) -> Data? {
+        let base = (filename as NSString).deletingPathExtension
+        var seeds: [String] = [filename, base]
+        for ext in [".jpg", ".png", ".webp", ".js", ".jpeg"] {
+            seeds.append(base + ext)
+            seeds.append(filename + ext)
+        }
+        seeds.append(base.lowercased())
+        seeds.append(base.uppercased())
+
+        var bodies: [Data] = [data]
+        if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]), b.count >= 32 {
+            bodies.append(b)
+        }
+        let zero = [UInt8](repeating: 0, count: 16)
+
+        func accept(_ o: Data?) -> Data? {
+            guard let o = o else { return nil }
+            if isImage(o) { return o }
+            if let img = imageFromBase64(o) { return img }
+            return trimToImage(o)
+        }
+
+        for seed in seeds {
+            let hex = md5Hex(seed)
+            let kA = Array(hex.prefix(16).utf8)
+            let kB = Array(hex.suffix(16).utf8)
+            let kR = md5Raw(seed)
+            for body in bodies {
+                let aligned = body.count % 16 == 0
+                if aligned {
+                    if let o = accept(Crypto.decryptCBC(body, key: kA, iv: zero)) { return o }
+                    if let o = accept(Crypto.decryptCBC(body, key: kA, iv: kB)) { return o }
+                    if let o = accept(Crypto.decryptCBC(body, key: kB, iv: kA)) { return o }
+                    if let o = accept(Crypto.decryptCBC(body, key: kR, iv: zero)) { return o }
+                    if let o = accept(Crypto.decryptCBC(body, key: kR, iv: kR)) { return o }
+                }
+                if let o = accept(Crypto.decryptECB(body, key: kA)) { return o }
+                if let o = accept(Crypto.decryptECB(body, key: kB)) { return o }
+                if let o = accept(Crypto.decryptECB(body, key: kR)) { return o }
+                // 异或兜底
+                var bytes = [UInt8](body)
+                for i in 0..<bytes.count { bytes[i] ^= kR[i % 16] }
+                if let o = accept(Data(bytes)) { return o }
+            }
+        }
+        return nil
+    }
+
+    /// 解密结果前面可能带脏字节，找出 JPEG 区间
+    static func trimToImage(_ data: Data) -> Data? {
+        guard data.count > 2000 else { return nil }
+        let start = Data([0xFF, 0xD8, 0xFF])
+        guard let r = data.range(of: start, in: 0..<min(data.count, 128)) else { return nil }
+        let sub = data.subdata(in: r.lowerBound..<data.count)
+        // 必须还有 JPEG 结束标记，避免随机密文碰巧命中
+        guard sub.count > 2000,
+              sub.range(of: Data([0xFF, 0xD9]), in: (sub.count - 64)..<sub.count) != nil else { return nil }
+        return sub
     }
 
     static func hostOf(_ origin: String) -> String {
@@ -468,6 +515,8 @@ final class PosterLoader {
         if b.count >= 2 && b[0] == 0x42 && b[1] == 0x4D { return true }              // BMP
         if b.count >= 4 && String(bytes: b[0..<4], encoding: .ascii) == "RIFF" { return true }
         if b.count >= 2 && b[0] == 0xFF && (b[1] == 0xD8 || b[1] == 0xE0) { return true }
+        // AVIF / HEIC 等 ISO-BMFF 容器：偏移 4 处是 ftyp
+        if b.count >= 8 && (String(bytes: b[4..<8], encoding: .ascii) ?? "") == "ftyp" { return true }
         return false
     }
 
