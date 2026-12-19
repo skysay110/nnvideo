@@ -353,7 +353,8 @@ final class PlayerFullscreenController: UIViewController, UIGestureRecognizerDel
             let dy = max(-h * 0.6, min(h, t.y))
             // 离原点越远缩得越多：上下左右同权，按直线距离算
             let dist = min(h, (t.x * t.x + dy * dy).squareRoot())
-            let scale = max(0.3, 1 - dist / (h * 2.0))
+            // 缩得比之前明显：拖到约屏幕高度的三分之一多一点就到底（0.3）
+            let scale = max(0.3, 1 - dist / (h * 0.55))
             stage.transform = CGAffineTransform(translationX: t.x, y: dy)
                 .scaledBy(x: scale, y: scale)
             // 跟着手指一起淡出，别到最后一下子消失
