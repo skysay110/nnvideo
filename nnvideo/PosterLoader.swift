@@ -3,8 +3,9 @@ import CommonCrypto
 
 /// 封面图加载：对齐安卓端「海报图片规则」机制
 /// 1. 请求 /images/poster-rules 拿到规则（每个封面域名对应 origin / 加密方式 / key / iv / UA）
-/// 2. 把封面地址的域名替换成规则里的 origin，按规则带 UA 下载
-/// 3. 下载到的内容按 mode 解密（aes_raw / xor_100 / rewrite_only ...）得到真正的图片
+/// 2. 把封面地址的域名替换成规则里的 origin（真实对象名往往多一个 .js），按规则带 UA 下载
+/// 3. 下载到的内容按 mode 解密（aes_base64 / aes_raw / xor_100 ...）得到真正的图片
+/// 4. 某个域名对不上规则时，拿全部规则的 origin + key/iv 兜底试一遍
 final class PosterLoader {
     static let shared = PosterLoader()
 
@@ -18,7 +19,16 @@ final class PosterLoader {
     }
 
     private var rules: [String: Rule] = [:]
+    private var rulesList: [Rule] = []
     private var rulesLoaded = false
+    /// 某个封面域名已经验证过可用的规则（下次直接命中，不再试探）
+    private var routeCache: [String: Rule] = [:]
+    /// 完全连不上的 origin，避免每次封面都等超时
+    private var deadOrigins: Set<String> = []
+    /// 已经确认失败的封面地址，不再重复请求
+    private var failedURLs: Set<String> = []
+    /// 同一域名连续失败次数，够多就不再走全规则兜底
+    private var hostFailCount: [String: Int] = [:]
     private var diag: [String: String] = [:]
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "nn.poster", qos: .userInitiated, attributes: .concurrent)
@@ -53,6 +63,12 @@ final class PosterLoader {
         lock.lock()
         diag[urlString] = reason
         if diag.count > 400 { diag.removeAll() }
+        lock.unlock()
+    }
+
+    private func remember(_ host: String, _ rule: Rule) {
+        lock.lock()
+        routeCache[host] = rule
         lock.unlock()
     }
 
@@ -97,12 +113,76 @@ final class PosterLoader {
         }
         lock.lock()
         rules = map
+        rulesList = Array(map.values)
         rulesLoaded = true
         lock.unlock()
         Log.write("poster rules loaded: \(map.count)")
     }
 
+    // MARK: - 候选路径
+
+    /// origin 上的真实对象名常比原地址多一个 ".js"（xxx.jpg → xxx.jpg.js），
+    /// 有些对象名还带前导空格（编码成 %20），全部列出来依次试。
+    private func paths(for urlString: String, orig: URL) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        func add(_ s: String) {
+            if s.isEmpty || seen.contains(s) { return }
+            seen.insert(s)
+            out.append(s)
+        }
+        if let schemeRange = urlString.range(of: "://"),
+           let slash = urlString[schemeRange.upperBound...].firstIndex(of: "/") {
+            let suffix = String(urlString[slash...])
+            add(suffix)
+            add(suffix + ".js")
+        }
+        let name = orig.lastPathComponent
+        if !name.isEmpty {
+            add("/" + name)
+            add("/" + name + ".js")
+            add("/%20" + name)
+            add("/%20" + name + ".js")
+        }
+        return out
+    }
+
     // MARK: - 下载 + 解密
+
+    /// 用某条规则把一批候选路径试一遍
+    private func attemptRule(_ r: Rule, paths: [String], timeout: Double) -> (Data?, Int, Data?) {
+        var origin = r.origin
+        while origin.hasSuffix("/") { origin.removeLast() }
+        guard !origin.isEmpty, !paths.isEmpty else { return (nil, 0, nil) }
+
+        var lastStatus = 0
+        var lastRaw: Data?
+        for p in paths {
+            guard let u = URL(string: origin + p) else { continue }
+            var req = URLRequest(url: u)
+            req.timeoutInterval = timeout
+            if !r.userAgent.isEmpty { req.setValue(r.userAgent, forHTTPHeaderField: "User-Agent") }
+            let (body, status) = sendSync(req, wait: timeout + 3)
+            guard let raw = body, !raw.isEmpty else {
+                lastStatus = status
+                if status == 0 {
+                    // 这个 origin 连不上，整轮跳过
+                    lock.lock()
+                    deadOrigins.insert(PosterLoader.hostOf(origin))
+                    lock.unlock()
+                    break
+                }
+                continue
+            }
+            lastStatus = status
+            lastRaw = raw
+            if status >= 400 { continue }
+            if PosterLoader.isImage(raw) { return (raw, status, raw) }
+            if let d = decode(raw, rule: r, filename: u.lastPathComponent) { return (d, status, raw) }
+            if let d = decodeAny(raw, rule: r) { return (d, status, raw) }
+        }
+        return (nil, lastStatus, lastRaw)
+    }
 
     private func fetchSync(_ urlString: String) -> Data? {
         guard let orig = URL(string: urlString), let host = orig.host?.lowercased() else {
@@ -111,66 +191,80 @@ final class PosterLoader {
         }
 
         lock.lock()
-        let rule = rules[host]
+        if failedURLs.contains(urlString) {
+            lock.unlock()
+            return nil
+        }
+        let matched = rules[host]
+        let cached = routeCache[host]
+        let list = rulesList
+        let dead = deadOrigins
         lock.unlock()
 
-        // 候选地址：换域名（保留路径）、换域名（只拼文件名）、原地址
-        // 实测 origin 上的真实对象名会多一个 ".js" 后缀（xxx.jpg → xxx.jpg.js），两种都试
-        var candidates: [URL] = []
-        var ua = ""
-        if let r = rule, !r.origin.isEmpty {
-            var origin = r.origin
-            while origin.hasSuffix("/") { origin.removeLast() }
-            ua = r.userAgent
-            var paths: [String] = []
-            if let schemeRange = urlString.range(of: "://"),
-               let slash = urlString[schemeRange.upperBound...].firstIndex(of: "/") {
-                let suffix = String(urlString[slash...])
-                paths.append(suffix)
-                paths.append(suffix + ".js")
-            }
-            let name = orig.lastPathComponent
-            if !name.isEmpty {
-                paths.append("/" + name)
-                paths.append("/" + name + ".js")
-            }
-            var seen = Set<String>()
-            for p in paths {
-                if seen.contains(p) { continue }
-                seen.insert(p)
-                if let u = URL(string: origin + p) { candidates.append(u) }
-            }
-        }
-        candidates.append(orig)
+        let allPaths = paths(for: urlString, orig: orig)
+        let namePaths = allPaths.filter { $0.hasSuffix(".js") }
 
         var lastStatus = 0
         var lastRaw: Data?
-        for cand in candidates {
-            var req = URLRequest(url: cand)
-            req.timeoutInterval = 15
-            if !ua.isEmpty { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
-            let (body, status) = sendSync(req, wait: 18)
-            guard let raw = body, !raw.isEmpty else {
+        var triedOrigins = Set<String>()
+
+        // 1) 已验证规则 → 该域名规则
+        for rule in [cached, matched].compactMap({ $0 }) {
+            if triedOrigins.contains(rule.origin) { continue }
+            triedOrigins.insert(rule.origin)
+            let (img, st, raw) = attemptRule(rule, paths: allPaths, timeout: 12)
+            if let img = img {
+                remember(host, rule)
+                return img
+            }
+            lastStatus = st
+            if raw != nil { lastRaw = raw }
+        }
+
+        // 2) 兜底：拿其它规则的 origin + key/iv 全试一遍
+        //    （成人分类的封面域名和真实图床经常不是一一对应）
+        let hopeless = (hostFailCount[host] ?? 0) >= 3
+        if !hopeless {
+            for rule in list where !triedOrigins.contains(rule.origin) {
+                if dead.contains(PosterLoader.hostOf(rule.origin)) { continue }
+                triedOrigins.insert(rule.origin)
+                let (img, st, raw) = attemptRule(rule,
+                                                 paths: namePaths.isEmpty ? allPaths : namePaths,
+                                                 timeout: 6)
+                if let img = img {
+                    remember(host, rule)
+                    return img
+                }
+                lastStatus = st
+                if raw != nil { lastRaw = raw }
+            }
+        }
+
+        // 3) 普通图床（没有规则）：直接取原地址
+        if matched == nil, cached == nil {
+            var req = URLRequest(url: orig)
+            req.timeoutInterval = 8
+            let (body, status) = sendSync(req, wait: 10)
+            if let raw = body, !raw.isEmpty {
                 lastStatus = status
-                continue
+                lastRaw = raw
+                if PosterLoader.isImage(raw) { return raw }
+                let dummy = Rule(marker: "", origin: "", mode: "", key: "", iv: "", userAgent: "")
+                if let d = decodeAny(raw, rule: dummy) { return d }
+            } else {
+                lastStatus = status
             }
-            lastStatus = status
-            lastRaw = raw
-
-            if let r = rule {
-                if let decoded = decode(raw, rule: r, filename: cand.lastPathComponent) { return decoded }
-                if let decoded = decodeAny(raw, rule: r) { return decoded }
-                continue
-            }
-            if PosterLoader.isImage(raw) { return raw }
         }
 
-        if let r = rule {
-            Log.write("img decode fail mode=\(r.mode) host=\(host) st=\(lastStatus) len=\(lastRaw?.count ?? 0)")
-            record(urlString, "\(host) \(r.mode)\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
-        } else {
-            record(urlString, "\(host) 无规则\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
-        }
+        lock.lock()
+        failedURLs.insert(urlString)
+        if failedURLs.count > 600 { failedURLs.removeAll() }
+        hostFailCount[host, default: 0] += 1
+        lock.unlock()
+
+        let modeText = matched?.mode ?? cached?.mode ?? "无规则"
+        Log.write("img fail host=\(host) mode=\(modeText) st=\(lastStatus) len=\(lastRaw?.count ?? 0)")
+        record(urlString, "\(host) \(modeText)\nst=\(lastStatus) len=\(lastRaw?.count ?? 0)\n\(lastRaw.map { PosterLoader.hexHead($0, 3) } ?? "-")")
         return nil
     }
 
@@ -181,37 +275,48 @@ final class PosterLoader {
         let iv0 = [UInt8](repeating: 0, count: 16)
 
         // 1) 明文 CBC（明文可能是 base64 文本）
-        if let o = Crypto.decryptCBC(data, key: key, iv: iv.isEmpty ? iv0 : iv) {
-            if PosterLoader.isImage(o) { return o }
-            if let img = PosterLoader.imageFromBase64(o) { return img }
-        }
-        // 2) 明文 ECB
-        if let o = Crypto.decryptECB(data, key: key) {
-            if PosterLoader.isImage(o) { return o }
-            if let img = PosterLoader.imageFromBase64(o) { return img }
+        if key.count == 16 {
+            if let o = Crypto.decryptCBC(data, key: key, iv: iv.count == 16 ? iv : iv0) {
+                if PosterLoader.isImage(o) { return o }
+                if let img = PosterLoader.imageFromBase64(o) { return img }
+            }
+            // 2) 明文 ECB
+            if let o = Crypto.decryptECB(data, key: key) {
+                if PosterLoader.isImage(o) { return o }
+                if let img = PosterLoader.imageFromBase64(o) { return img }
+            }
         }
         // 3) base64 → CBC / ECB
         if let b = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
-            if let o = Crypto.decryptCBC(b, key: key, iv: iv.isEmpty ? iv0 : iv) {
-                if PosterLoader.isImage(o) { return o }
-                if let img = PosterLoader.imageFromBase64(o) { return img }
-            }
-            if let o = Crypto.decryptECB(b, key: key) {
-                if PosterLoader.isImage(o) { return o }
-                if let img = PosterLoader.imageFromBase64(o) { return img }
+            if key.count == 16 {
+                if let o = Crypto.decryptCBC(b, key: key, iv: iv.count == 16 ? iv : iv0) {
+                    if PosterLoader.isImage(o) { return o }
+                    if let img = PosterLoader.imageFromBase64(o) { return img }
+                }
+                if let o = Crypto.decryptECB(b, key: key) {
+                    if PosterLoader.isImage(o) { return o }
+                    if let img = PosterLoader.imageFromBase64(o) { return img }
+                }
             }
             // key 不是 16 位时用 md5 派生的 16 位
-            let k2 = PosterLoader.md5Key(rule.key)
-            if let o = Crypto.decryptCBC(b, key: k2, iv: iv.isEmpty ? iv0 : iv) {
+            if !rule.key.isEmpty {
+                let k2 = PosterLoader.md5Key(rule.key)
+                if let o = Crypto.decryptCBC(b, key: k2, iv: iv.count == 16 ? iv : iv0) {
+                    if PosterLoader.isImage(o) { return o }
+                    if let img = PosterLoader.imageFromBase64(o) { return img }
+                }
+            }
+        }
+        // 4) md5 摘要拆成 key + iv
+        if !rule.key.isEmpty {
+            let hex = PosterLoader.md5Hex(rule.key)
+            let kA = Array(hex.prefix(16).utf8)
+            let ivA = Array(hex.suffix(16).utf8)
+            if let o = Crypto.decryptCBC(data, key: kA, iv: ivA) {
                 if PosterLoader.isImage(o) { return o }
                 if let img = PosterLoader.imageFromBase64(o) { return img }
             }
         }
-        // 4) md5 摘要拆成 key + iv
-        let hex = PosterLoader.md5Hex(rule.key)
-        let kA = Array(hex.prefix(16).utf8)
-        let ivA = Array(hex.suffix(16).utf8)
-        if let o = Crypto.decryptCBC(data, key: kA, iv: ivA), PosterLoader.isImage(o) { return o }
         // 5) 整文件异或
         if !key.isEmpty {
             var bytes = [UInt8](data)
@@ -241,14 +346,18 @@ final class PosterLoader {
         case "aes_raw":
             let key = Array(rule.key.utf8)
             let iv = Array(rule.iv.utf8)
-            if let out = Crypto.decryptCBC(data, key: key, iv: iv), PosterLoader.isImage(out) { return out }
+            if key.count == 16, iv.count == 16,
+               let out = Crypto.decryptCBC(data, key: key, iv: iv) {
+                if PosterLoader.isImage(out) { return out }
+                if let img = PosterLoader.imageFromBase64(out) { return img }
+            }
             return nil
         case "aes_base64":
             let key = Array(rule.key.utf8)
             let iv = Array(rule.iv.utf8)
             let k2 = key.count == 16 ? key : PosterLoader.md5Key(rule.key)
             // 实测顺序：密文 --AES-CBC--> base64 文本 --base64--> JPEG
-            if let mid = Crypto.decryptCBC(data, key: k2, iv: iv) {
+            if let mid = Crypto.decryptCBC(data, key: k2, iv: iv.count == 16 ? iv : [UInt8](repeating: 0, count: 16)) {
                 if PosterLoader.isImage(mid) { return mid }
                 if let img = PosterLoader.imageFromBase64(mid) { return img }
             }
@@ -258,7 +367,7 @@ final class PosterLoader {
             }
             // 兜底：body 本身是 base64
             if let raw = Data(base64Encoded: data, options: [.ignoreUnknownCharacters]) {
-                if let out = Crypto.decryptCBC(raw, key: k2, iv: iv) {
+                if let out = Crypto.decryptCBC(raw, key: k2, iv: iv.count == 16 ? iv : [UInt8](repeating: 0, count: 16)) {
                     if PosterLoader.isImage(out) { return out }
                     if let img = PosterLoader.imageFromBase64(out) { return img }
                 }
@@ -291,6 +400,11 @@ final class PosterLoader {
         default:
             return nil
         }
+    }
+
+    static func hostOf(_ origin: String) -> String {
+        guard let u = URL(string: origin), let h = u.host else { return origin }
+        return h.lowercased()
     }
 
     static func md5Key(_ s: String) -> [UInt8] {
