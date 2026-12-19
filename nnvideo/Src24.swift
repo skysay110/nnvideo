@@ -75,12 +75,12 @@ final class Src24 {
                 if attempt == 0 {
                     self.call(base: base, apiKey: key, action: "start", body: ["episode": token]) { _ in }
                 }
-                if attempt < 12 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                if attempt < 4 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                         self.fetch(base: base, key: key, token: token, attempt: attempt + 1, done: done)
                     }
                 } else {
-                    done(nil, "该集还没缓存好(\(status.isEmpty ? "未知" : status))")
+                    done(nil, "该集缓存没命中，换集或换线路")
                 }
                 return
             }
